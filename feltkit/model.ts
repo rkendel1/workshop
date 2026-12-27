@@ -1,96 +1,65 @@
 /**
- * Shared rules for Crew's functions: who did something, what the workspace is, and its history.
- * Not functions themselves (nothing here is callable from a client).
+ * Shared rules for Workshop's functions. Not callable from a client.
  */
 import { fail } from "@feltdb/feltkit";
-import { missions, trail } from "./app.js";
+import { conversations, preferences, projects, providers, trail } from "./app.js";
 
 export type Actor = { id: string; type: string; name?: string };
 
-/** The verified caller as an actor: a person, or the workspace agent (a worker). */
+/** The verified caller as an actor. */
 export function actorOf(ctx: any): Actor {
   const p = ctx.auth.requirePrincipal();
-  return { id: p.id, type: p.type === "user" ? "person" : "agent", ...(p.displayName ? { name: p.displayName } : {}) };
+  return { id: p.id, type: p.type === "user" ? "person" : p.type, ...(p.displayName ? { name: p.displayName } : {}) };
 }
 
-/** The workspace's mission record (one per workspace), or a precise refusal before setup. */
-export async function requireMission(ctx: any) {
-  const [mission] = await ctx.db.find(missions, {}, { limit: 1 });
-  if (!mission) fail("FAILED_PRECONDITION", "This workspace has no mission yet: set it up first.");
-  return mission;
+export function me(ctx: any): string {
+  return ctx.auth.requirePrincipal().id;
 }
 
-/** One entry in the workspace's history: what happened, by whom (recorded by FeltKit), with references. */
-export async function remember(ctx: any, type: string, data: Record<string, unknown>) {
-  const mission = await requireMission(ctx);
-  await trail.record(ctx, { subject: "workspace", id: mission.id, type, data });
+/** One entry in the workspace's audit trail, in the same transaction as the change it describes. */
+export async function audit(ctx: any, subject: "workspace" | "provider" | "agent" | "context" | "connection" | "workflow" | "collection" | "settings", id: string, type: string, data: Record<string, unknown> = {}) {
+  await trail.record(ctx, { subject, id, type, data });
 }
 
-export const LAUNCH_A_BUSINESS = {
-  title: "Launch a Business",
-  outcome:
-    "Validate and launch a viable business by identifying a real customer problem, validating demand, defining an offer, establishing operational readiness, and executing a launch.",
-  workstreams: [
-    {
-      name: "Customer Discovery",
-      outcome: "Evidence that a specific customer has a problem worth paying to solve.",
-      tasks: [
-        "Identify target customer segments",
-        "Research customer problems",
-        "Gather competitive evidence",
-        "Prepare and conduct customer interviews",
-        "Record validation findings",
-      ],
-    },
-    {
-      name: "Product & Offer",
-      outcome: "An offer customers understand and want, with a minimum version we can deliver.",
-      tasks: ["Define the offer", "Identify differentiators", "Establish pricing hypotheses", "Define the minimum viable product or service"],
-    },
-    {
-      name: "Business Model",
-      outcome: "A revenue model whose unit economics hold under stated assumptions.",
-      tasks: ["Choose the revenue model", "Map the cost structure", "Estimate unit economics", "List assumptions and financial risks"],
-    },
-    {
-      name: "Operations",
-      outcome: "We can deliver to the first customers reliably and lawfully.",
-      tasks: ["Design the delivery model", "Choose tools and systems", "Write the core processes", "Review legal and operational considerations"],
-    },
-    {
-      name: "Go-to-Market",
-      outcome: "A launch plan with channels tested by small experiments.",
-      tasks: ["Draft positioning", "Write messaging", "Pick acquisition channels to test", "Plan the launch", "Design the first experiments"],
-    },
-  ],
-  context: [
-    {
-      kind: "note" as const,
-      title: "Starting hypothesis: who we serve",
-      body: "Hypothesis (starter content, not verified): independent service businesses with 2–20 people lose hours each week coordinating work across email, chat and spreadsheets. Replace this with your own and test it in Customer Discovery.",
-      workstream: "Customer Discovery",
-    },
-    {
-      kind: "note" as const,
-      title: "Example interview guide",
-      body: "Example (starter content): 1. Tell me about the last time this problem came up. 2. What did you do about it? 3. What did that cost you in time or money? 4. What have you tried? 5. What would make this a non-issue? Ask about past behaviour, not future intentions.",
-      workstream: "Customer Discovery",
-    },
-    {
-      kind: "note" as const,
-      title: "Pricing starting point",
-      body: "Hypothesis (starter content, not verified): a monthly subscription between $30 and $90 per team. To test: willingness to pay in interviews, and what customers pay today for the workaround.",
-      workstream: "Product & Offer",
-    },
-    {
-      kind: "note" as const,
-      title: "Unit economics to fill in",
-      body: "Template (starter content): price per customer per month; cost to serve per month; acquisition cost per customer; expected months retained. Lifetime value = margin × months retained. Target: lifetime value at least 3× acquisition cost.",
-      workstream: "Business Model",
-    },
-  ],
-  decision: {
-    question: "Which customer segment do we validate first?",
-    alternatives: ["Independent agencies", "Home-services operators", "Small professional practices"],
-  },
-};
+/** The caller's own conversation; another person's does not exist for them. */
+export async function ownConversation(ctx: any, id: string) {
+  const c = await ctx.db.get(conversations, id);
+  if (!c || c.owner !== me(ctx)) fail("NOT_FOUND", "No such conversation.");
+  return c;
+}
+
+export async function requireProject(ctx: any, id: string | undefined) {
+  if (id === undefined) return null;
+  const p = await ctx.db.get(projects, id);
+  if (!p) fail("NOT_FOUND", "No such project.");
+  return p;
+}
+
+export async function requireProvider(ctx: any, id: string) {
+  const p = await ctx.db.get(providers, id);
+  if (!p) fail("NOT_FOUND", "No such provider connection.");
+  return p;
+}
+
+/** The caller's settings in this workspace (defaults until they change one). */
+export async function settingsOf(ctx: any, owner: string) {
+  const [row] = await ctx.db.find(preferences, { owner }, { limit: 1 });
+  return row ?? { owner, reuse: true, onboarded: false, updatedAt: 0 };
+}
+
+/** What `ctx.model.generate({ using })` needs for a provider connection: never the key, only its reference. */
+export function usingOf(provider: { provider: string; endpoint?: string; secret?: unknown }, model: string) {
+  return { provider: provider.provider, model, ...(provider.endpoint ? { endpoint: provider.endpoint } : {}), ...(provider.secret ? { secret: provider.secret } : {}) };
+}
+
+/** A workspace secret's name: `<kind>.<slug>.<time>`, within ctx.secrets' rules (letters, digits, '.', '_', '-'). */
+export function secretName(kind: string, name: string, now: number): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "key";
+  return `${kind}.${slug}.${now.toString(36)}`;
+}
+
+/** A FeltKit error's code and message, for a run's record. */
+export function errorOf(error: unknown): { code: string; message: string } {
+  const e = error as { code?: string; message?: string };
+  return { code: String(e?.code ?? "INTERNAL"), message: String(e?.message ?? error).slice(0, 2000) };
+}

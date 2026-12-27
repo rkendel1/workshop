@@ -7,9 +7,6 @@
     "dev": "feltkit dev",
     "build": "feltkit build",
     "build:web": "feltkit build web",
-    "build:ios": "feltkit build ios",
-    "build:android": "feltkit build android",
-    "build:extension": "feltkit target:browser-extension",
     "build:appboundry": "feltkit build --target appboundry",
     "start": "feltkit start",
     "test": "feltkit test",
@@ -26,10 +23,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@appport/eve-world-feltdb": "0.3.0",
     "@feltdb/core": ">=0.27.0 <0.28.0",
-    "@feltdb/feltkit": "^0.6.14",
-    "eve": "npm:@appport/eve@2.2.0",
+    "@feltdb/feltkit": "file:vendor/feltdb-feltkit-0.6.14-workshop.1.tgz",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -41,9 +36,5 @@
     "typescript": "7.0.2",
     "vite": "8.3.8"
   },
-  "overrides": {
-    "eve": {
-      "vite": "$vite"
-    }
-  }
+  "description": "Workshop: an AI workspace on FeltKit \u2014 your providers, agents, knowledge, context, workflows and runs in one place."
 }

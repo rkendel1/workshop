@@ -1,58 +1,48 @@
 /**
- * Crew: a shared workspace where people and an agent work toward an outcome.
+ * Workshop: an AI workspace. People connect their own model providers, build and connect agents, give them knowledge
+ * and tools, and keep the context that carries from one conversation to the next, with every execution inspectable.
  *
- * What FeltKit gives this application, and where each piece lives:
- *   - Workspaces, members, roles, invitations     auth.tenant (every crew collection is per workspace)
- *   - Workstreams, tasks, discussions, claims,
- *     dependencies, follow-ups, work history       FeltKit Boards (feltkit/work.ts), one open board per workspace
- *   - Mission, context, decisions, activity        this file's collections, and app.auditTrail
- *   - The workspace agent                          an eve agent (agent/), run and supervised by FeltKit, acting
- *                                                  only through the capabilities below, as a workspace member,
- *                                                  under the person's work grant, with approvals of exact calls
- *   - Durable background work                      the agent's sessions (eve, stored in FeltDB) and AppPort
- *                                                  Services jobs (follow-ups and reminders)
- *
- * Everything is stored in this application's FeltDB instance (.feltkit/<environment>/state; the agent's sessions
- * under .feltkit/<environment>/eve). `npx feltkit inspect` shows it.
+ * Where each piece lives (and which layer owns it):
+ *   - Accounts, sign-in, workspaces, members, roles      FeltKit auth (auth.tenant): a workspace is the isolation unit
+ *   - Provider keys                                      FeltKit workspace custody (ctx.secrets): never in FeltDB
+ *   - Generation, streaming, tool proposals, approvals   FeltKit ctx.model (with `using`: the workspace's own provider)
+ *                                                        and ctx.agent (proposals run through AppPort, as the caller)
+ *   - Vector retrieval                                   FeltKit ctx.db.vectorSearch (exact cosine over FeltDB records)
+ *   - Workflows                                          FeltKit Graphs (durable runs, approvals, history)
+ *   - Background work                                    AppPort Services jobs
+ *   - Discoverable interface for people, agents, tools   AppPort: every capability below, also on /appport and /mcp
+ *   - Application records                                this file's collections, all per workspace
  */
 import { feltkit, s } from "@feltdb/feltkit";
+import { LEXICAL_DIMENSIONS, SEMANTIC_DIMENSIONS } from "../shared/text.js";
 
-/**
- * The server's environment. An AppBoundry artifact has none (no `process`), and does not serve accounts either: there,
- * people sign in through the host. Read it only where it exists, so this module loads on both.
- */
 const env: Record<string, string | undefined> = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
-
-/** Account e-mail (sign-in links and codes) where it can be delivered: development's local inbox, or a transport. */
 const MAIL = Boolean(env.MAILPORT_URL) || env.NODE_ENV !== "production";
+
+/** What a member does: chat, build agents, knowledge, workflows and evaluations, and use the workspace's keys. */
+const MEMBER = [
+  "workshop.read", "workshop.chat", "workshop.build",
+  "secrets.read", "secrets.use", "feltkit.agent.read", "feltkit.agent.write",
+  "files.*", "notifications.*", "jobs.create", "jobs.execute",
+  "graphs.read", "graphs.write", "graphs.publish", "graphs.deploy", "graphs.run", "graphs.approve",
+];
 
 export const app = feltkit({
   name: "workshop",
-  description: "A shared workspace where people and agents get things done together.",
+  description: "An AI workspace: your providers, agents, knowledge, context, tools, workflows and runs in one place.",
   roles: {
-    // Every account: create a workspace or accept an invitation. Everything else comes with a workspace role.
     person: [],
-    // The application's operators (not a workspace role): configuration, credentials, the model and services for the
-    // whole environment, in Studio. In development, Ada; in production, `npx feltkit operator grant`.
     operator: ["configuration.*", "credential.*", "intelligence.*", "apikeys.*", "webhooks.*", "jobs.*", "schedules.*", "files.read", "notifications.read", "feltkit.operations.*"],
-    // Workspace roles (auth.tenant.roles), highest first.
-    owner: ["crew.*", "boards.*", "tenant.*", "feltkit.agent.read", "feltkit.agent.write", "configuration.read", "feltkit.workers.write", "files.*", "notifications.*", "jobs.create", "jobs.execute"],
-    admin: ["crew.*", "boards.*", "tenant.members.manage", "feltkit.agent.read", "feltkit.agent.write", "configuration.read", "feltkit.workers.write", "files.*", "notifications.*", "jobs.create", "jobs.execute"],
-    member: ["crew.read", "configuration.read", "feltkit.agent.read", "feltkit.agent.write", "crew.write", "crew.decide", "crew.contribute", "crew.plan", "boards.read", "boards.post", "boards.work", "boards.manage", "files.*", "notifications.*", "jobs.create", "jobs.execute"],
-    viewer: ["crew.read", "configuration.read", "boards.read", "files.read", "notifications.read"],
-    // The workspace agent's role: it reads, records findings and artifacts, proposes decisions, reports progress,
-    // and (with a person's approval of the exact call) adds work and changes a workstream's status.
-    agent: ["crew.read", "configuration.read", "crew.contribute", "crew.plan", "feltkit.agent.write", "boards.read", "boards.post", "boards.work", "files.read", "files.write"],
+    // Workspace roles, highest first. Owners and admins manage the workspace's keys, connections and shared context.
+    owner: [...MEMBER, "workshop.*", "secrets.*", "tenant.*", "graphs.*", "configuration.read"],
+    admin: [...MEMBER, "workshop.*", "secrets.*", "tenant.members.manage", "graphs.*", "configuration.read"],
+    member: [...MEMBER, "configuration.read"],
+    viewer: ["workshop.read", "secrets.read", "feltkit.agent.read", "files.read", "graphs.read", "configuration.read"],
   },
   auth: {
-    // People sign up and sign in with an e-mail address and a password, a one-time link or code by e-mail, or GitHub
-    // or Google through FeltKit's sign-in broker (no OAuth app to register, no client secret to keep). An account is
-    // a person; what they may do comes from their role in each workspace. In development, e-mail goes to a local
-    // inbox that `feltkit dev` prints; in production the e-mail options appear once a mail transport is set
-    // (MAILPORT_URL, CREW_MAIL_FROM; docs: AUTH.md), so a first deploy needs no mail service.
-    accounts: { roles: ["person"], ...(MAIL ? { magicLink: true, email: { from: env.CREW_MAIL_FROM ?? "crew@example.com" } } : {}) },
+    accounts: { roles: ["person"], ...(MAIL ? { magicLink: true, email: { from: env.WORKSHOP_MAIL_FROM ?? "workshop@example.com" } } : {}) },
     providers: { github: { broker: true }, google: { broker: true } },
-    tenant: { name: "workspace", roles: ["owner", "admin", "member", "viewer", "agent"], create: "anyone", invitations: { ttlMs: 7 * 24 * 3_600_000 } },
+    tenant: { name: "workspace", roles: ["owner", "admin", "member", "viewer"], create: "anyone", invitations: { ttlMs: 7 * 24 * 3_600_000 } },
   },
   dev: {
     users: [
@@ -60,41 +50,97 @@ export const app = feltkit({
       { id: "lin", name: "Lin Chen", roles: ["person"] },
     ],
   },
+  egress: { development: "loopback" },
+  agent: { generationTimeoutMs: 180_000 },
   services: {
-    files: { maxBytes: 5 * 1024 * 1024 },
-    // Variables an operator changes in Studio → Services → Configuration, live, with no redeploy. Crew reads
-    // `AGENT_GUIDANCE`: standing instructions for the workspace agent (e.g. "Cite two independent sources").
-    configuration: true,
-    // The model Studio's own agent and any FeltKit model call use, chosen in Studio → Models (provider, model, key
-    // in FeltKit's custody), per environment, with no redeploy. The workspace agent's model is agent/agent.ts's.
-    intelligence: true,
-    notifications: { types: ["crew.decision"] },
-    jobs: { handlers: { "boards.followup": "boards:runFollowup" } },
-  },
-  // The workspace agent (agent/): an eve agent FeltKit builds and runs. In a workspace it is a member with the
-  // "agent" role, activated by an owner or admin. It can call exactly these capabilities, and only those the
-  // person working with it may call themselves.
-  eve: {
-    crew: {
-      displayName: "Crew agent",
-      roles: ["agent"],
-      tenantRole: "agent",
-      capabilities: ["crew.*"],
+    files: { maxBytes: 10 * 1024 * 1024 },
+    notifications: { types: ["workshop.approval", "workshop.run"] },
+    jobs: {
+      handlers: {
+        "workshop.ingest": "knowledge:ingest",
+        "workshop.extract": "context:extract",
+      },
     },
   },
 });
 
 const actor = s.object({ id: s.string(), type: s.string(), name: s.optional(s.string()) });
+const secretRef = s.object({ secretId: s.string(), tenantId: s.string(), provider: s.optional(s.string()), kind: s.optional(s.string()) });
+const usage = s.object({ inputTokens: s.optional(s.number()), outputTokens: s.optional(s.number()), cost: s.optional(s.number()) });
 
-/** The workspace's mission: one record per workspace. */
-export const missions = app.collection(
-  "missions",
+/** A model provider the workspace connected with its own key (the key is in ctx.secrets; here only its reference). */
+export const providers = app.collection(
+  "providers",
   {
-    title: s.string({ minLength: 1, maxLength: 120 }),
-    outcome: s.string({ minLength: 1, maxLength: 2000 }),
-    stage: s.enum(["defining", "validating", "building", "launching", "operating"]),
-    boardId: s.string(),
-    template: s.optional(s.string()),
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    provider: s.string({ maxLength: 40 }),
+    endpoint: s.optional(s.string({ maxLength: 500 })),
+    secret: s.optional(secretRef),
+    chatModel: s.optional(s.string({ maxLength: 200 })),
+    embeddingModel: s.optional(s.string({ maxLength: 200 })),
+    models: s.array(s.string({ maxLength: 200 }), { maxItems: 500 }),
+    status: s.enum(["untested", "ok", "failed"]),
+    lastCheckedAt: s.optional(s.number()),
+    lastError: s.optional(s.string({ maxLength: 1000 })),
+    createdBy: actor,
+    createdAt: s.number(),
+  },
+  { tenant: true },
+);
+
+/** A project: a boundary for conversations, agents, knowledge and the context they may share. */
+export const projects = app.collection(
+  "projects",
+  {
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    description: s.string({ maxLength: 2000 }),
+    /** Whether context from this project's conversations may be reused at all (inside the project only). */
+    reuse: s.boolean(),
+    createdBy: actor,
+    createdAt: s.number(),
+  },
+  { tenant: true },
+);
+
+/** A person's own settings in this workspace. `reuse` is the global contextual-reuse switch: off always wins. */
+export const preferences = app.collection(
+  "preferences",
+  {
+    owner: s.string(),
+    reuse: s.boolean(),
+    providerId: s.optional(s.string()),
+    model: s.optional(s.string({ maxLength: 200 })),
+    onboarded: s.boolean(),
+    updatedAt: s.number(),
+  },
+  { tenant: true, unique: [["owner"]] },
+);
+
+/**
+ * An agent: a native one (instructions, a provider and model, tools, knowledge, permissions) that Workshop runs, or an
+ * external one (an OpenAI-compatible chat endpoint) Workshop calls under the same records.
+ */
+export const agents = app.collection(
+  "agents",
+  {
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    description: s.string({ maxLength: 500 }),
+    kind: s.enum(["native", "external"]),
+    instructions: s.string({ maxLength: 20000 }),
+    providerId: s.optional(s.string()),
+    model: s.optional(s.string({ maxLength: 200 })),
+    temperature: s.optional(s.number({ minimum: 0, maximum: 2 })),
+    /** Capabilities (AppPort names) and connection tools ("<connectionId>:<tool>") it may use. */
+    tools: s.array(s.string({ maxLength: 200 }), { maxItems: 100 }),
+    /** Tools that run without a person's approval (only observations, or ones a person marked so). */
+    autoApprove: s.array(s.string({ maxLength: 200 }), { maxItems: 100 }),
+    collections: s.array(s.string(), { maxItems: 50 }),
+    /** Other agents it may hand work to. */
+    handoffs: s.array(s.string(), { maxItems: 20 }),
+    projectId: s.optional(s.string()),
+    /** Whether prior context may inform this agent's runs (still subject to the person's and project's switches). */
+    reuse: s.boolean(),
+    external: s.optional(s.object({ url: s.string({ maxLength: 500 }), model: s.string({ maxLength: 200 }), secret: s.optional(secretRef) })),
     createdBy: actor,
     createdAt: s.number(),
     updatedAt: s.number(),
@@ -102,71 +148,260 @@ export const missions = app.collection(
   { tenant: true },
 );
 
-/** A workstream's outcome and health, beside its Boards channel (which holds its tasks and discussions). */
-export const workstreams = app.collection(
-  "workstreams",
+/** A conversation: a person's own, with a model or an agent, optionally in a project. */
+export const conversations = app.collection(
+  "conversations",
   {
-    channelId: s.string(),
-    name: s.string({ minLength: 1, maxLength: 80 }),
-    outcome: s.string({ maxLength: 1000 }),
-    status: s.enum(["not-started", "on-track", "at-risk", "blocked", "done"]),
-    owner: s.optional(s.string()),
-    position: s.number(),
+    owner: s.string(),
+    title: s.string({ maxLength: 200 }),
+    projectId: s.optional(s.string()),
+    agentId: s.optional(s.string()),
+    providerId: s.optional(s.string()),
+    model: s.optional(s.string({ maxLength: 200 })),
+    temperature: s.optional(s.number({ minimum: 0, maximum: 2 })),
+    system: s.optional(s.string({ maxLength: 8000 })),
+    /** A JSON Schema the answer must follow (structured output), as text. */
+    structured: s.optional(s.string({ maxLength: 20000 })),
+    collections: s.array(s.string(), { maxItems: 50 }),
+    tools: s.array(s.string({ maxLength: 200 }), { maxItems: 100 }),
+    /** Use prior context in this conversation (subject to the global, project and agent switches). */
+    useContext: s.boolean(),
+    /** Keep this conversation out of future reuse: nothing is extracted from it, and what was is not offered. */
+    excludeFromReuse: s.boolean(),
+    /** Context items dismissed as not relevant here: not offered again in this conversation. */
+    dismissed: s.optional(s.array(s.string(), { maxItems: 200 })),
+    archived: s.boolean(),
+    createdAt: s.number(),
     updatedAt: s.number(),
-    updatedBy: actor,
   },
-  { tenant: true, unique: [["channelId"]] },
+  { tenant: true, indexes: [{ fields: ["owner", "updatedAt"] }], search: ["title"] },
 );
 
-/**
- * Shared context: what the workspace knows, and where it came from. `source` is who or what it came from;
- * `confidence` is what it is worth: a hypothesis or an example to test, an unverified finding, or verified
- * evidence (verified by a person, recorded with who and when).
- */
-export const context = app.collection(
-  "context",
+const sourceRef = s.object({
+  kind: s.enum(["knowledge", "context"]),
+  /** The marker the model was told to cite ([K1], [C2]). */
+  marker: s.string(),
+  id: s.string(),
+  title: s.string({ maxLength: 300 }),
+  excerpt: s.string({ maxLength: 2000 }),
+  score: s.number(),
+  /** Why it was offered: "semantic", "lexical", "profile" (a standing interest or preference). */
+  reason: s.string({ maxLength: 40 }),
+  cited: s.boolean(),
+  documentId: s.optional(s.string()),
+  collectionId: s.optional(s.string()),
+  conversationId: s.optional(s.string()),
+});
+
+export const messages = app.collection(
+  "messages",
   {
-    kind: s.enum(["note", "finding", "research", "reference", "artifact", "report"]),
-    title: s.string({ minLength: 1, maxLength: 160 }),
-    body: s.string({ maxLength: 20000 }),
-    source: s.enum(["person", "agent", "external", "starter"]),
-    confidence: s.enum(["hypothesis", "unverified", "verified"]),
-    url: s.optional(s.string({ maxLength: 2000 })),
-    fileId: s.optional(s.string()),
-    workstreamId: s.optional(s.string()),
-    threadId: s.optional(s.string()),
+    conversationId: s.string(),
+    owner: s.string(),
+    role: s.enum(["user", "assistant", "tool", "system"]),
+    content: s.string({ maxLength: 200000 }),
+    attachments: s.array(s.object({ fileId: s.string(), name: s.string(), contentType: s.string(), chars: s.number() }), { maxItems: 10 }),
+    toolCalls: s.array(s.object({ id: s.string(), name: s.string(), input: s.unknown(), state: s.string(), output: s.optional(s.unknown()), actionId: s.optional(s.string()), taskId: s.optional(s.string()) }), { maxItems: 50 }),
+    sources: s.array(sourceRef, { maxItems: 40 }),
+    structured: s.optional(s.unknown()),
+    runId: s.optional(s.string()),
+    agentId: s.optional(s.string()),
+    createdAt: s.number(),
+  },
+  { tenant: true, indexes: [{ fields: ["conversationId", "createdAt"] }] },
+);
+
+/** A knowledge collection: documents an agent or a conversation may retrieve from. */
+export const collections = app.collection(
+  "collections",
+  {
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    description: s.string({ maxLength: 1000 }),
+    projectId: s.optional(s.string()),
+    /** Semantic embeddings for this collection (a provider with an embeddings model); lexical retrieval always works. */
+    embeddingProviderId: s.optional(s.string()),
     createdBy: actor,
     createdAt: s.number(),
-    verifiedBy: s.optional(actor),
-    verifiedAt: s.optional(s.number()),
   },
-  { tenant: true, search: ["title", "body"], indexes: [{ fields: ["workstreamId"] }] },
+  { tenant: true },
+);
+
+export const documents = app.collection(
+  "documents",
+  {
+    collectionId: s.string(),
+    name: s.string({ minLength: 1, maxLength: 200 }),
+    contentType: s.string({ maxLength: 100 }),
+    fileId: s.optional(s.string()),
+    size: s.number(),
+    tags: s.array(s.string({ maxLength: 40 }), { maxItems: 20 }),
+    status: s.enum(["queued", "processing", "ready", "failed"]),
+    error: s.optional(s.string({ maxLength: 1000 })),
+    chunks: s.number(),
+    semantic: s.boolean(),
+    version: s.number(),
+    createdBy: actor,
+    createdAt: s.number(),
+    updatedAt: s.number(),
+  },
+  { tenant: true, indexes: [{ fields: ["collectionId"] }] },
+);
+
+export const chunks = app.collection(
+  "chunks",
+  {
+    collectionId: s.string(),
+    documentId: s.string(),
+    index: s.number(),
+    text: s.string({ maxLength: 8000 }),
+    tags: s.array(s.string({ maxLength: 40 }), { maxItems: 20 }),
+    lexical: s.array(s.number()),
+    semantic: s.optional(s.array(s.number())),
+  },
+  {
+    tenant: true,
+    indexes: [{ fields: ["collectionId"] }, { fields: ["documentId"] }],
+    search: ["text"],
+    vectors: { lexical: { dimensions: LEXICAL_DIMENSIONS }, semantic: { dimensions: SEMANTIC_DIMENSIONS } },
+  },
 );
 
 /**
- * The decision log. A decision is never edited away: revisiting one records a new decision that supersedes it,
- * and the earlier one keeps its question, answer, rationale and who decided.
+ * Persistent context (Memory): what Workshop learned from interactions, each item in exactly one scope, with where it
+ * came from. Contextual reuse retrieves from here (never from raw history), and only what the caller may see.
  */
-export const decisions = app.collection(
-  "decisions",
+export const contextItems = app.collection(
+  "contextItems",
   {
-    question: s.string({ minLength: 1, maxLength: 300 }),
-    status: s.enum(["proposed", "decided", "superseded", "declined"]),
-    decision: s.optional(s.string({ maxLength: 2000 })),
-    rationale: s.optional(s.string({ maxLength: 4000 })),
-    alternatives: s.array(s.string({ maxLength: 400 }), { maxItems: 10 }),
-    evidence: s.array(s.string(), { maxItems: 20 }),
-    workstreamId: s.optional(s.string()),
-    threadId: s.optional(s.string()),
-    supersedes: s.optional(s.string()),
-    supersededBy: s.optional(s.string()),
-    proposedBy: actor,
-    proposedAt: s.number(),
-    decidedBy: s.optional(actor),
-    decidedAt: s.optional(s.number()),
+    scope: s.enum(["user", "project", "agent", "conversation", "workspace"]),
+    /** The person it belongs to (user, project, agent and conversation scopes); absent for workspace context. */
+    owner: s.optional(s.string()),
+    projectId: s.optional(s.string()),
+    agentId: s.optional(s.string()),
+    conversationId: s.optional(s.string()),
+    kind: s.enum(["interest", "preference", "project", "decision", "constraint", "topic", "fact"]),
+    text: s.string({ minLength: 1, maxLength: 1000 }),
+    lexical: s.array(s.number()),
+    semantic: s.optional(s.array(s.number())),
+    origin: s.enum(["extracted", "manual", "corrected"]),
+    /** Where it came from: the conversation and messages, and what was said. */
+    source: s.optional(s.object({ conversationId: s.string(), messageIds: s.array(s.string(), { maxItems: 20 }), excerpt: s.string({ maxLength: 1000 }), at: s.number() })),
+    status: s.enum(["active", "dismissed", "revoked"]),
+    correctedFrom: s.optional(s.string()),
+    uses: s.number(),
+    lastUsedAt: s.optional(s.number()),
+    createdBy: actor,
+    createdAt: s.number(),
   },
-  { tenant: true, indexes: [{ fields: ["status"] }] },
+  {
+    tenant: true,
+    indexes: [{ fields: ["owner", "status"] }, { fields: ["conversationId"] }],
+    search: ["text"],
+    vectors: { lexical: { dimensions: LEXICAL_DIMENSIONS }, semantic: { dimensions: SEMANTIC_DIMENSIONS } },
+  },
 );
 
-/** The workspace's history of its own records (missions, context, decisions, the agent); Boards keeps the work's. */
-export const trail = app.auditTrail("crew", { subjects: ["workspace"] as const, tenant: true });
+/** One execution (a chat turn, an agent run, a workflow step, an evaluation case): what ran, on what, and what happened. */
+export const runs = app.collection(
+  "runs",
+  {
+    kind: s.enum(["chat", "agent", "workflow", "evaluation", "extraction", "ingestion", "connection"]),
+    owner: s.string(),
+    status: s.enum(["running", "completed", "failed", "cancelled", "waiting"]),
+    title: s.string({ maxLength: 200 }),
+    conversationId: s.optional(s.string()),
+    agentId: s.optional(s.string()),
+    parentRunId: s.optional(s.string()),
+    workflowId: s.optional(s.string()),
+    providerId: s.optional(s.string()),
+    provider: s.optional(s.string()),
+    model: s.optional(s.string()),
+    /** FeltKit's durable generation records this run made (ctx.model). */
+    generations: s.array(s.object({ generationId: s.string(), memoryId: s.string(), taskId: s.optional(s.string()) }), { maxItems: 50 }),
+    steps: s.array(s.object({ type: s.string(), at: s.number(), durationMs: s.optional(s.number()), summary: s.string({ maxLength: 500 }), detail: s.optional(s.unknown()) }), { maxItems: 200 }),
+    input: s.optional(s.string({ maxLength: 20000 })),
+    output: s.optional(s.string({ maxLength: 50000 })),
+    usage: usage,
+    latencyMs: s.optional(s.number()),
+    error: s.optional(s.object({ code: s.string(), message: s.string({ maxLength: 2000 }) })),
+    startedAt: s.number(),
+    finishedAt: s.optional(s.number()),
+  },
+  { tenant: true, indexes: [{ fields: ["owner", "startedAt"] }, { fields: ["conversationId"] }, { fields: ["kind", "startedAt"] }] },
+);
+
+/** A tool connection: an MCP server (Streamable HTTP) or an HTTP API Workshop calls for agents. */
+export const connections = app.collection(
+  "connections",
+  {
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    kind: s.enum(["mcp"]),
+    url: s.string({ maxLength: 500 }),
+    secret: s.optional(secretRef),
+    tools: s.array(s.object({ name: s.string(), description: s.string({ maxLength: 2000 }), inputSchema: s.unknown(), readOnly: s.boolean() }), { maxItems: 200 }),
+    status: s.enum(["untested", "ok", "failed"]),
+    lastCheckedAt: s.optional(s.number()),
+    lastError: s.optional(s.string({ maxLength: 1000 })),
+    enabled: s.boolean(),
+    createdBy: actor,
+    createdAt: s.number(),
+  },
+  { tenant: true },
+);
+
+/** A workflow: a FeltKit graph with how it starts. */
+export const workflows = app.collection(
+  "workflows",
+  {
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    description: s.string({ maxLength: 1000 }),
+    graphId: s.string(),
+    steps: s.unknown(),
+    trigger: s.enum(["manual", "schedule"]),
+    everyMinutes: s.optional(s.number({ minimum: 5, maximum: 10080 })),
+    nextRunAt: s.optional(s.number()),
+    enabled: s.boolean(),
+    owner: s.string(),
+    createdAt: s.number(),
+    updatedAt: s.number(),
+  },
+  { tenant: true },
+);
+
+/** Evaluation suites and their runs. */
+export const evalSuites = app.collection(
+  "evalSuites",
+  {
+    name: s.string({ minLength: 1, maxLength: 80 }),
+    target: s.enum(["agent", "retrieval", "context", "workflow"]),
+    targetId: s.optional(s.string()),
+    cases: s.array(s.object({
+      input: s.string({ maxLength: 4000 }),
+      expectContains: s.array(s.string({ maxLength: 200 }), { maxItems: 10 }),
+      expectNotContains: s.array(s.string({ maxLength: 200 }), { maxItems: 10 }),
+      expectSources: s.array(s.string({ maxLength: 200 }), { maxItems: 10 }),
+      expectTool: s.optional(s.string({ maxLength: 200 })),
+    }), { maxItems: 100 }),
+    createdBy: actor,
+    createdAt: s.number(),
+  },
+  { tenant: true },
+);
+
+export const evalRuns = app.collection(
+  "evalRuns",
+  {
+    suiteId: s.string(),
+    owner: s.string(),
+    status: s.enum(["running", "completed", "failed"]),
+    results: s.array(s.object({ case: s.number(), passed: s.boolean(), checks: s.array(s.object({ name: s.string(), passed: s.boolean(), detail: s.string({ maxLength: 1000 }) })), runId: s.optional(s.string()), output: s.string({ maxLength: 4000 }) }), { maxItems: 100 }),
+    passed: s.number(),
+    total: s.number(),
+    startedAt: s.number(),
+    finishedAt: s.optional(s.number()),
+  },
+  { tenant: true, indexes: [{ fields: ["suiteId"] }] },
+);
+
+/** The workspace's audit trail: who changed what (keys, agents, context, settings), written with each change. */
+export const trail = app.auditTrail("workshop", { subjects: ["workspace", "provider", "agent", "context", "connection", "workflow", "collection", "settings"] as const, tenant: true });
