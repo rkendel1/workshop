@@ -11,9 +11,10 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 |---|---|---|---|
 | G1 | Vector search not reachable from FeltKit apps | FeltKit (and FeltDB server) | fixing upstream (FeltKit) |
 | G2 | No generation with a workspace's own provider key | FeltKit | planned upstream fix |
-| G3 | AppBoundry: actions answer once (no streaming); the model is the deployment's (model@1) | AppBoundry | being closed (user chose to close AppBoundry gaps) |
-| G4 | AppBoundry: no tenant secret custody (AppPort's `SecretCustody` is 'implemented by the host'; the host implements only an operator-granted resolver) | AppBoundry | being closed |
-| G11 | AppBoundry: no outbound network for artifact code (`ctx.fetch` refused at build), so user-added MCP servers cannot work | AppBoundry | open |
+| G3 | AppBoundry: actions answered once (no streaming); the model was the deployment's only | AppBoundry + FeltKit | fixed upstream, on branches (appboundry 9fea656: model@2 + streamed deltas; feltkit 2629c08) — not yet merged, released or deployed |
+| G4 | AppBoundry: no workspace secret custody | AppBoundry + FeltKit | fixed upstream, on branches (appboundry 9fea656: secrets@1; feltkit 2629c08: guest + build) — not yet merged, released or deployed |
+| G11 | Authenticated MCP on AppBoundry: FeltKit cannot map `ctx.fetch` to network@1 granted origins, and the host cannot attach a workspace's secret to an outbound request | FeltKit + AppBoundry | open (blocks building Workshop for AppBoundry) |
+| F5 | An app with zero collections fails the AppBoundry build with an empty list of issues | FeltKit | friction |
 | G5 | eve agents / `app.agent` / `ctx.agent` refused on AppBoundry | AppBoundry | open |
 | G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | planned with G2 |
 | G8 | Generation messages carry text only (no images/documents) | AppPort Services | open (Workshop attaches text files only) |
@@ -161,3 +162,35 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
   only `fileStorageCustody`, a read-only resolver for the operator's storage grant.
 - `feltkit build --target appboundry` on Workshop refused: `ctx.fetch` (connections.ts, the MCP client) and
   `localeCompare` (context.ts; fixed: ordering is now explicit).
+
+## Closing AppBoundry's gaps (slices 1 and 2 done)
+
+The user chose to close AppBoundry's gaps before hosting. Done, tested, pushed on branches:
+
+- **rkendel1/appboundry `claude/workspace-secrets-model2-streaming` (9fea656)**
+  - `secrets@1`: workspace secret custody in the host (`src/secrets.ts`): AES-256-GCM under the operator's
+    `APPBOUNDRY_SECRETS_KEY`, version/workspace/application bound as authenticated data, host-only collections,
+    versions, rotation, revocation, audit; workspace from the verified principal; values never returned to the guest.
+  - `model@2`: `model.generateWith`, `model.embed`, `model.models` with the workspace's key, resolved host-side;
+    endpoints limited to the provider's own or operator-listed hosts; recorded with `source: "workspace"`.
+  - Streaming: model text deltas delivered to an action asked for as a stream, before its one result.
+  - Tests: `workspace-secrets.test.ts` (6, including a mutation check of the stream wiring) and
+    `feltkit-workspace-model.test.ts` (a FeltKit-built artifact: key kept, used, isolated, never in state, `withSecret`
+    refused). Host suite: 486 pass; 10 failures identical on unmodified code (they need a built CLI).
+- **rkendel1/feltkit `claude/workshop-vector-search-workspace-models` (2629c08)**: guest `ctx.secrets` and
+  `ctx.model.generate({ using })` / `embed` / `models` on the new operations; the build declares `secrets@1` /
+  `model@2`. The cross-layer test caught `ctx.secrets` missing from the action context; fixed.
+
+Still open before Workshop can be hosted on AppBoundry:
+
+- **G11** (above). Workshop's MCP client uses `ctx.fetch`; the artifact build refuses it, correctly. AppBoundry's
+  `network@1` already supports operator-granted origins (`origins: "granted"`), but FeltKit has no mapping for it, and
+  no host operation attaches a workspace secret (an MCP bearer token) to an outbound request.
+- Merge and release of the two branches; an AppBoundry runtime with them installed on the hosted service; an
+  organization deploy token, approved by a person on appboundry.com.
+
+## F5. Zero collections
+
+A FeltKit app with no collections fails `buildAppBoundry` with "The collections cannot form a FeltDB state contract:"
+and an empty list. Found with a minimal test fixture (Workshop itself has 15 collections). Either an empty contract
+should be valid or the error should say to declare one.
