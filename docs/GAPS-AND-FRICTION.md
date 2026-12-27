@@ -15,6 +15,8 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 | G4 | AppBoundry: no workspace secret custody | AppBoundry + FeltKit | fixed upstream, merged to `main` — not released or deployed |
 | G11 | Authenticated MCP on AppBoundry: FeltKit could not map `ctx.fetch` to network@1 granted origins, and the host could not attach a workspace's secret to an outbound request | FeltKit + AppBoundry | fixed upstream, merged to `main` — not released or deployed |
 | G12 | The provider catalog came from `@appport/services`, a Node bundle an artifact cannot include | FeltKit + AppBoundry | fixed upstream, merged to `main`: `ctx.model.catalog()`, answered by the host on model@2 |
+| G13 | AppBoundry: an action could not read the services (refused in the guest; the build accepted the app, so ingestion failed at run time) | FeltKit + AppBoundry | fixed upstream, merged: actions read the services (read-only) |
+| G14 | Service writes from an action: allowed on FeltKit's server (files upload), not on AppBoundry, and the build does not flag it | FeltKit | open |
 | F5 | An app with zero collections fails the AppBoundry build with an empty list of issues | FeltKit | friction |
 | G5 | eve agents / `app.agent` / `ctx.agent` refused on AppBoundry | AppBoundry | open |
 | G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | fixed upstream, merged: `ctx.model.embed({ using })` |
@@ -219,3 +221,15 @@ should be valid or the error should say to declare one.
 
 Note for anyone testing an artifact host by hand: jobs run as the person who queued them, re-resolved at run time,
 so a test must use a provisioned workspace, not an ad-hoc principal. This is correct behaviour, not a gap.
+
+## G13 / G14. The services in an action (found by the extended host run)
+
+- **Found:** ingestion on the AppBoundry host failed every document with "ctx.services in an action is not available
+  in an AppBoundry artifact". FeltKit's guest refused `ctx.services` in actions, and AppBoundry's host had no service
+  path for actions. The build accepted the app, so the refusal surfaced only at run time, as a failed document.
+- **Fixed (G13):** an action gets the same read-only services as a query (files, notifications, configuration reads).
+  AppBoundry performs them bound to the action's verified principal with writes refused; FeltKit's artifact host does
+  the same. Tests: AppBoundry `action-services.test.ts`; FeltKit `actions-appboundry.test.ts` (its old refusal test
+  became a read-only test). The new host test caught a missing binding in the first version of the fix.
+- **Still open (G14):** on FeltKit's own server an action may upload files; on AppBoundry it may not (a write belongs
+  in a mutation the action calls). Workshop does not write services from actions. The build should flag it.

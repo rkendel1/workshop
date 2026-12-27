@@ -2,25 +2,29 @@
 
 Workshop built as an AppBoundry artifact (`npx feltkit build --target appboundry`), run on AppBoundry's host from
 rkendel1/appboundry `claude/workspace-secrets-model2-streaming` (compiled), with a real Anthropic key as the workspace's
-own provider. Script: `tests/appboundry/workshop-on-appboundry.mts`. Run 2026-12-27, from this repository:
+own provider. Script: `tests/appboundry/workshop-on-appboundry.mts`. Run 2026-12-27 (extended run), from this repository:
 
 ```
-[18:28:44] workspace provisioned: tnt_1abedd80ce5ca35bc2e4ec94 role: owner
-[18:28:44] catalog from the host (model.catalog): openai, anthropic, opencode, ollama, custom
-[18:28:44] provider test (model.models with the workspace key, host-side): true 16 models
-[18:28:52] puppies answer: 2963 chars, 268 streamed deltas
-[18:28:55] jobs 1 [{"type":"workshop.extract","status":"completed"}]
-[18:28:55] learned: [
-  'Is reading extensively about puppy training.',
-  'Is adopting two puppies next month.'
+[19:04:00] workspace provisioned: tnt_49ede43d8daf3ae0b489738b role: owner
+[19:04:00] catalog from the host (model.catalog): openai, anthropic, opencode, ollama, custom
+[19:04:00] provider test (model.models with the workspace key, host-side): true 16 models
+[19:04:11] puppies answer: 3350 chars, 284 streamed deltas
+[19:04:14] jobs 1 [{"type":"workshop.extract","status":"completed"}]
+[19:04:14] learned: [
+  'Is researching puppy training in depth',
+  'Is adopting two puppies next month'
 ]
-[18:29:01] reuse on — offered: 2 cited: 2
-[18:29:01] answer: Based on what you've mentioned before, here are three ideas. I've leaned toward dog-related ones, but tell me your skills, budget, and available hours and I can tailor them.  1. **Puppy training coaching.** You mentioned reading extensively about puppy training [C1], so you may already know a lot of
-[18:29:04] reuse off — enabled: false context sources: 0 reason: Contextual reuse is off in your settings.
-[18:29:04] MCP over net.fetch (granted origin, workspace token attached by the host): true [ 'get_weather', 'create_ticket' ]
-[18:29:06] agent tool call on AppBoundry: [ 'my66mqd37e373cddb943:get_weather:succeeded' ] | It's sunny and 21°C in Lisbon right now.
-[18:29:06] runs recorded: 6 kinds: extraction,agent,chat
-[18:29:06] state files scanned: 3; files containing either key: 0
+[19:04:19] reuse on — offered: 2 cited: 2
+[19:04:19] answer: Here are three ideas. I've based the first two on your earlier conversations, since you mentioned researching puppy training in depth [C1] and adopting two puppies next month [C2]. You previously explored puppy training; that may be relevant here.  1. **Puppy training coaching for new owners.** You'
+[19:04:22] reuse off — enabled: false context sources: 0 reason: Contextual reuse is off in your settings.
+[19:04:22] MCP over net.fetch (granted origin, workspace token attached by the host): true [ 'get_weather', 'create_ticket' ]
+[19:04:23] agent tool call on AppBoundry: [ 'my67w4f86a3f9cd4e565:get_weather:succeeded' ] | It's currently sunny and 21°C in Lisbon.
+[19:04:26] knowledge: ok {"top":"refunds.md","cited":["refunds.md §1"],"answer":"The refund window is 30 days from purchase. Customers can request a refund within that period, and refunds go back to the original card within five business day","isolation":"belongs to another project"}
+[19:04:27] capabilityTool: ok {"approvedOnHost":"succeeded","toolState":"succeeded","remembered":["Prefers short answers"]}
+[19:04:31] workflow: ok {"approval":"Publish this draft?","status":"completed","agentStepRuns":2}
+[19:04:32] evaluations: ok {"retrieval":"2/2","agent":"1/2 (case 2 is designed to fail)","workflow":"1/1"}
+[19:04:32] runs recorded: 17 kinds: evaluation,workflow,extraction,agent,chat,ingestion
+[19:04:32] state files scanned: 3; files containing either key: 0
 ```
 
 What each line shows:
@@ -34,6 +38,14 @@ What each line shows:
 - **Reuse on:** a new conversation was offered 2 items and cited both. **Reuse off:** 0 offered.
 - **MCP:** the test server answers 401 without `Authorization: Bearer mcp-token`. Tool listing and the agent's tool call
   went through `net.fetch` on the granted origin, with the token attached by the host; the app never held it.
+- **Knowledge:** two documents ingested on the host's job runner (reading the uploaded file from an action, which
+  needed a fix: see G13); retrieval ranked `refunds.md` first; a chat answer cited `refunds.md §1`; a project's
+  collection was skipped from outside the project.
+- **Capability tool:** Claude proposed `workshop.context.remember`; nothing changed until the person approved it on
+  the host (`agenttasks@1`, `agentActions("approve")`); then it ran as them and the item appeared.
+- **Workflow:** agent → approval → condition → agent on FeltKit Graphs, run by the host's job runner; the run waited
+  for the approval, then completed, with each agent step its own run.
+- **Evaluations:** retrieval 2/2; agent 1/2, where the second case is built to fail; workflow reliability 1/1.
 - **Key at rest:** neither the Anthropic key nor the MCP token appears in any file of the host's state.
 
 This is a real AppBoundry host running locally, not appboundry.com. The hosted service runs released AppBoundry

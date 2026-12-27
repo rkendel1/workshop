@@ -95,6 +95,103 @@ try {
   log("agent tool call on AppBoundry:", weather.toolCalls.map((t: any) => `${t.name}:${t.state}`), "|", weather.text.slice(0, 160).replace(/\n/g, " "));
   results.agentTool = { calls: weather.toolCalls.map((t: any) => ({ name: t.name, state: t.state })), mcpServerCalls: mcp.calls.map((c) => c.tool), answer: weather.text };
 
+  // Each section below records its own outcome, so one failure does not hide the others.
+  const section = async (name: string, work: () => Promise<Record<string, unknown>>) => {
+    try {
+      const r = await work();
+      results[name] = { ok: true, ...r };
+      log(`${name}: ok`, JSON.stringify(r).slice(0, 300));
+    } catch (e) {
+      results[name] = { ok: false, error: (e as Error).message.slice(0, 400) };
+      log(`${name}: FAILED`, (e as Error).message.slice(0, 400));
+      process.exitCode = 1;
+    }
+  };
+
+  // Knowledge: ingestion on the host's job runner, lexical retrieval, RAG with a cited source, project isolation.
+  let policies = "";
+  await section("knowledge", async () => {
+    const { id: col } = await call("knowledge:createCollection", { name: "Policies" });
+    policies = col;
+    await call("knowledge:addText", { collectionId: col, name: "refunds.md", text: "# Refund policy\n\nCustomers can ask for a refund within 30 days of purchase. Refunds are paid to the original card within five business days.", tags: ["policy"] });
+    await call("knowledge:addText", { collectionId: col, name: "shipping.md", text: "# Shipping\n\nOrders ship within two days. International shipping takes up to three weeks.", tags: ["logistics"] });
+    try {
+      await until("ingestion (host jobs)", async () => (await call("knowledge:listDocuments", { collectionId: col })).every((d: any) => d.status === "ready"));
+    } catch (e) {
+      const docs = await call("knowledge:listDocuments", { collectionId: col });
+      log("documents:", JSON.stringify(docs.map((d: any) => ({ name: d.name, status: d.status, error: d.error }))).slice(0, 600));
+      const jobs = await (host as any).collections.db.collection("jobs").find({});
+      log("ingest jobs:", JSON.stringify(jobs.filter((j: any) => j.type === "workshop.ingest").map((j: any) => ({ status: j.status, attempts: j.attempts, error: j.lastError ?? j.error }))).slice(0, 900));
+      throw e;
+    }
+    const found = await call("knowledge:retrieve", { query: "how many days do I have for a refund", collectionIds: [col] });
+    if (found.results[0]?.document !== "refunds.md") throw new Error(`retrieval ranked ${found.results[0]?.document} first`);
+    const { id: c } = await call("chat:create", { collections: [col] });
+    const r = await call("chat:send", { conversationId: c, content: "What is the refund window? Answer from the policies." });
+    const cited = r.sources.filter((x: any) => x.kind === "knowledge" && x.cited).map((x: any) => x.title);
+    if (!cited.some((t: string) => t.startsWith("refunds.md"))) throw new Error(`refunds.md not cited (cited: ${cited.join(", ")}); answer: ${r.text.slice(0, 200)}`);
+    const { id: proj } = await call("settings:createProject", { name: "Internal" });
+    const { id: internal } = await call("knowledge:createCollection", { name: "Internal", projectId: proj });
+    const outside = await call("knowledge:retrieve", { query: "anything", collectionIds: [internal] });
+    if (outside.skipped?.[0]?.reason !== "belongs to another project") throw new Error("project isolation not reported");
+    return { top: found.results[0].document, cited, answer: r.text.slice(0, 160), isolation: outside.skipped[0].reason };
+  });
+
+  // A Workshop capability as a tool: proposed through agenttasks@1, nothing changes until the person approves on the
+  // host, then it runs as them.
+  await section("capabilityTool", async () => {
+    const { id: agent } = await call("agents:create", { name: "Rememberer", instructions: "When the person asks you to remember something, call the workshop.context.remember tool with it. Do not answer before calling it.", tools: ["workshop.context.remember"] });
+    const { id: c } = await call("chat:create", { agentId: agent });
+    const r = await call("chat:send", { conversationId: c, content: "Please remember that I prefer short answers." });
+    const proposed = r.toolCalls.find((t: any) => t.name === "workshop.context.remember");
+    if (!proposed) throw new Error(`the model called no remember tool: ${JSON.stringify(r.toolCalls)} | ${r.text.slice(0, 160)}`);
+    if (proposed.state !== "proposed") throw new Error(`state ${proposed.state}, expected proposed`);
+    const before = (await call("context:list", {})).filter((i: any) => i.origin === "manual").length;
+    if (before !== 0) throw new Error("something was remembered before approval");
+    const decided = await host.agentActions("approve", ada as never, { taskId: proposed.taskId, actionId: proposed.actionId });
+    await call("chat:syncToolCalls", { messageId: r.messageId });
+    const state = (await call("chat:message", { id: r.messageId })).toolCalls.find((t: any) => t.name === "workshop.context.remember").state;
+    const manual = (await call("context:list", {})).filter((i: any) => i.origin === "manual").map((i: any) => i.text);
+    if (state !== "succeeded" || !manual.length) throw new Error(`after approval: state ${state}, manual items ${manual.length}`);
+    return { approvedOnHost: (decided as any).state, toolState: state, remembered: manual };
+  });
+
+  // Workflow on FeltKit Graphs: agent → approval → condition → agent, run on the host's job runner.
+  let workflowId = "";
+  await section("workflow", async () => {
+    const { id: writer } = await call("agents:create", { name: "Writer", instructions: "Write briefly.", reuse: false });
+    const { id: wf } = await call("workflows:create", { name: "Weekly brief", steps: [{ type: "agent", agentId: writer, prompt: "Draft two business ideas about: {{input}}. Use the word business." }, { type: "approval", summary: "Publish this draft?" }, { type: "condition", contains: "business" }, { type: "agent", agentId: writer }] });
+    workflowId = wf;
+    const { runId } = await call("workflows:run", { id: wf, input: "coffee" });
+    await until("the approval step", async () => (await call("graphs:listApprovals", {})).approvals.length === 1, 120_000);
+    const pending = (await call("graphs:listApprovals", {})).approvals[0];
+    await call("graphs:decide", { approvalId: pending.id, decision: "approved" });
+    await until("the run to complete", async () => ["completed", "failed"].includes((await call("graphs:getRun", { runId })).status), 240_000);
+    const run = await call("graphs:getRun", { runId });
+    if (run.status !== "completed") throw new Error(`run ${run.status}: ${JSON.stringify(run).slice(0, 300)}`);
+    const steps = (await call("runs:list", { kind: "workflow" })).filter((r: any) => r.title.startsWith("Weekly brief")).length;
+    return { approval: pending.summary, status: run.status, agentStepRuns: steps };
+  });
+
+  // Evaluations: retrieval (deterministic), an agent's answers with real Claude, and the workflow's reliability.
+  await section("evaluations", async () => {
+    if (!policies) throw new Error("no knowledge collection (knowledge section failed)");
+    const { id: retrieval } = await call("evals:create", { name: "Finds the refund policy", target: "retrieval", targetId: policies, cases: [{ input: "refund window", expectSources: ["refunds.md"] }, { input: "shipping time", expectSources: ["shipping.md"] }] });
+    const rr = await call("evals:run", { suiteId: retrieval });
+    const { id: support } = await call("agents:create", { name: "Support", instructions: "Answer from the policies, citing them.", collections: [policies], reuse: false });
+    const { id: agentSuite } = await call("evals:create", { name: "Support answers", target: "agent", targetId: support, cases: [{ input: "What is the refund window?", expectContains: ["30"], expectSources: ["refunds.md"] }, { input: "What is the refund window?", expectContains: ["sixty days"] }] });
+    const ar = await call("evals:run", { suiteId: agentSuite });
+    const out: Record<string, unknown> = { retrieval: `${rr.passed}/${rr.total}`, agent: `${ar.passed}/${ar.total} (case 2 is designed to fail)` };
+    if (rr.passed !== 2 || ar.passed !== 1) throw new Error(JSON.stringify(out));
+    if (workflowId) {
+      const { id: wfSuite } = await call("evals:create", { name: "Reliability", target: "workflow", targetId: workflowId, cases: [] });
+      const wr = await call("evals:run", { suiteId: wfSuite });
+      out.workflow = `${wr.passed}/${wr.total}`;
+      if (wr.passed !== 1) throw new Error(JSON.stringify(out));
+    }
+    return out;
+  });
+
   const runs = await call("runs:list", {});
   log("runs recorded:", runs.length, "kinds:", [...new Set(runs.map((r: any) => r.kind))].join(","));
   results.runs = runs.length;
