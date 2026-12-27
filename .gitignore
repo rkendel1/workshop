@@ -14,3 +14,4 @@ dist/
 # eve: the agent build and its local state
 .output/
 .eve/
+workshop.app/

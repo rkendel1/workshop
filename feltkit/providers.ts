@@ -7,7 +7,6 @@
  * key, through FeltKit (`ctx.model.models`), and records what it said.
  */
 import { fail, s } from "@feltdb/feltkit";
-import { INTELLIGENCE_CATALOG } from "@appport/services";
 import { app, providers } from "./app.js";
 import { actorOf, audit, errorOf, requireProvider, secretName, usingOf } from "./model.js";
 import { api } from "./_generated/api.js";
@@ -27,12 +26,15 @@ const view = (p: any) => ({
   createdAt: p.createdAt,
 });
 
-/** The providers Workshop can connect: AppPort Services' Intelligence catalog (protocol, endpoint, key rules). */
-export const catalog = app.query({
+/**
+ * The providers Workshop can connect: AppPort Services' Intelligence catalog (protocol, endpoint, key rules), asked of
+ * the runtime (ctx.model.catalog()), which on AppBoundry is the host: the application bundles no provider internals.
+ */
+export const catalog = app.action({
   access: "workshop.read",
   args: {},
-  handler: async () =>
-    INTELLIGENCE_CATALOG.map((p) => ({
+  handler: async (ctx) =>
+    (await ctx.model.catalog()).map((p) => ({
       id: p.id,
       name: p.displayName,
       protocol: p.protocol,
@@ -62,28 +64,38 @@ export const target = app.query({
   },
 });
 
-export const connect = app.mutation({
+const ConnectArgs = {
+  name: s.string({ minLength: 1, maxLength: 80 }),
+  provider: s.string({ maxLength: 40 }),
+  endpoint: s.optional(s.string({ maxLength: 500 })),
+  apiKey: s.optional(s.string({ minLength: 1, maxLength: 4000 })),
+  chatModel: s.optional(s.string({ maxLength: 200 })),
+  embeddingModel: s.optional(s.string({ maxLength: 200 })),
+};
+
+/** Connect a provider: checked against the catalog, then recorded with its key in custody. */
+export const connect = app.action({
   access: "workshop.providers",
-  args: {
-    name: s.string({ minLength: 1, maxLength: 80 }),
-    provider: s.string({ maxLength: 40 }),
-    endpoint: s.optional(s.string({ maxLength: 500 })),
-    apiKey: s.optional(s.string({ minLength: 1, maxLength: 4000 })),
-    chatModel: s.optional(s.string({ maxLength: 200 })),
-    embeddingModel: s.optional(s.string({ maxLength: 200 })),
+  args: ConnectArgs,
+  handler: async (ctx, args): Promise<{ id: string }> => {
+    const entry = (await ctx.model.catalog()).find((p) => p.id === args.provider);
+    if (!entry) fail("INVALID_ARGUMENT", `Workshop cannot connect "${args.provider}".`);
+    if (entry!.credential === "required" && !args.apiKey) fail("INVALID_ARGUMENT", `${entry!.displayName} needs an API key.`);
+    if (args.endpoint && !entry!.customEndpoint) fail("INVALID_ARGUMENT", `${entry!.displayName} is reached at its own endpoint.`);
+    if (!args.endpoint && !entry!.endpoints.length) fail("INVALID_ARGUMENT", `${entry!.displayName} needs the endpoint of your server.`);
+    if (args.embeddingModel && !entry!.modalities.includes("embeddings")) fail("INVALID_ARGUMENT", `${entry!.displayName} offers no embeddings.`);
+    return (await ctx.runMutation(api.providers.record, args)) as { id: string };
   },
+});
+
+export const record = app.mutation({
+  access: "workshop.providers",
+  visibility: "internal",
+  args: ConnectArgs,
   handler: async (ctx, { name, provider, endpoint, apiKey, chatModel, embeddingModel }) => {
-    const entry = INTELLIGENCE_CATALOG.find((p) => p.id === provider);
-    if (!entry) fail("INVALID_ARGUMENT", `Workshop cannot connect "${provider}". Choose one of: ${INTELLIGENCE_CATALOG.map((p) => p.id).join(", ")}.`);
-    if (entry.credential === "required" && !apiKey) fail("INVALID_ARGUMENT", `${entry.displayName} needs an API key.`);
-    if (endpoint && !entry.customEndpoint) fail("INVALID_ARGUMENT", `${entry.displayName} is reached at its own endpoint.`);
-    if (!endpoint && !entry.endpoints.length) fail("INVALID_ARGUMENT", `${entry.displayName} needs the endpoint of your server.`);
-    if (embeddingModel && !entry.modalities.includes("embeddings")) fail("INVALID_ARGUMENT", `${entry.displayName} offers no embeddings.`);
     const by = actorOf(ctx);
     // The key goes to custody first (it commits on its own); the record keeps its reference.
-    const secret = apiKey
-      ? (await ctx.secrets.register({ name: secretName("provider", name, ctx.now()), value: apiKey, provider, kind: "api-key" })).reference
-      : undefined;
+    const secret = apiKey ? (await ctx.secrets.register({ name: secretName("provider", name, ctx.now()), value: apiKey, provider, kind: "api-key" })).reference : undefined;
     const id = await ctx.db.insert(providers, {
       name: name.trim(),
       provider,

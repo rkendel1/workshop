@@ -47,7 +47,8 @@ export const add = app.mutation({
     }
     if (parsed!.protocol !== "https:" && parsed!.protocol !== "http:") fail("INVALID_ARGUMENT", "The MCP server's address must be http(s).");
     if (parsed!.username || parsed!.password) fail("INVALID_ARGUMENT", "Put the credential in the token field, not the address.");
-    const secret = token ? (await ctx.secrets.register({ name: secretName("connection", name, ctx.now()), value: token, kind: "bearer-token" })).reference : undefined;
+    // The token may be sent only to this server's origin (its audience), by FeltKit's runtime or AppBoundry's host.
+    const secret = token ? (await ctx.secrets.register({ name: secretName("connection", name, ctx.now()), value: token, kind: "bearer-token", audience: parsed!.origin })).reference : undefined;
     const id = await ctx.db.insert(connections, { name: name.trim(), kind: "mcp", url: url.trim(), ...(secret ? { secret: { secretId: secret.secretId, tenantId: secret.tenantId, ...(secret.kind ? { kind: secret.kind } : {}) } } : {}), tools: [], status: "untested", enabled: true, createdBy: actorOf(ctx), createdAt: ctx.now() });
     await audit(ctx, "connection", id, "connection.added", { name, url });
     return { id };
@@ -86,11 +87,14 @@ export const recordCheck = app.mutation({
   },
 });
 
-/** A client for a connection, its credential resolved from custody for this call only. */
+/**
+ * A client for a connection. Its token is named by reference on each request (`ctx.fetch(url, { credential })`): the
+ * runtime (or, in an AppBoundry artifact, the host) attaches it, only to the connection's own origin. The application
+ * never holds the value.
+ */
 export async function withClient<T>(ctx: any, c: any, use: (client: McpClient) => Promise<T>): Promise<T> {
-  const fetch = (url: string, init: any) => ctx.fetch(url, { ...init, redirect: "error" });
-  if (!c.secret) return use(new McpClient(c.url, fetch));
-  return ctx.secrets.withSecret(c.secret, { purpose: `MCP connection ${c.name}` }, (key: { value: string }) => use(new McpClient(c.url, fetch, { authorization: `Bearer ${key.value}` })));
+  const fetch = (url: string, init: any) => ctx.fetch(url, { ...init, ...(c.secret ? { credential: { secret: c.secret } } : {}) });
+  return use(new McpClient(c.url, fetch));
 }
 
 /** Check a connection's health and discover its tools. */

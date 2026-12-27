@@ -50,7 +50,8 @@ export const app = feltkit({
       { id: "lin", name: "Lin Chen", roles: ["person"] },
     ],
   },
-  egress: { development: "loopback" },
+  // In an AppBoundry artifact, ctx.fetch (MCP connections) reaches only origins the deployment's operator grants.
+  egress: { development: "loopback", artifact: "granted-origins" },
   agent: { generationTimeoutMs: 180_000 },
   services: {
     files: { maxBytes: 10 * 1024 * 1024 },

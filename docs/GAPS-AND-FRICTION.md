@@ -13,7 +13,8 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 | G2 | No generation with a workspace's own provider key | FeltKit | planned upstream fix |
 | G3 | AppBoundry: actions answered once (no streaming); the model was the deployment's only | AppBoundry + FeltKit | fixed upstream, on branches (appboundry 9fea656: model@2 + streamed deltas; feltkit 2629c08) — not yet merged, released or deployed |
 | G4 | AppBoundry: no workspace secret custody | AppBoundry + FeltKit | fixed upstream, on branches (appboundry 9fea656: secrets@1; feltkit 2629c08: guest + build) — not yet merged, released or deployed |
-| G11 | Authenticated MCP on AppBoundry: FeltKit cannot map `ctx.fetch` to network@1 granted origins, and the host cannot attach a workspace's secret to an outbound request | FeltKit + AppBoundry | open (blocks building Workshop for AppBoundry) |
+| G11 | Authenticated MCP on AppBoundry: FeltKit could not map `ctx.fetch` to network@1 granted origins, and the host could not attach a workspace's secret to an outbound request | FeltKit + AppBoundry | fixed upstream, on branches (slice 3) — not yet merged, released or deployed |
+| G12 | The provider catalog came from `@appport/services`, a Node bundle an artifact cannot include | FeltKit + AppBoundry | fixed upstream, on branches: `ctx.model.catalog()`, answered by the host on model@2 |
 | F5 | An app with zero collections fails the AppBoundry build with an empty list of issues | FeltKit | friction |
 | G5 | eve agents / `app.agent` / `ctx.agent` refused on AppBoundry | AppBoundry | open |
 | G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | planned with G2 |
@@ -194,3 +195,27 @@ Still open before Workshop can be hosted on AppBoundry:
 A FeltKit app with no collections fails `buildAppBoundry` with "The collections cannot form a FeltDB state contract:"
 and an empty list. Found with a minimal test fixture (Workshop itself has 15 collections). Either an empty contract
 should be valid or the error should say to declare one.
+
+## Slice 3: authenticated egress (G11) and the catalog (G12) — done on branches
+
+- **Secrets have an audience.** A secret can be registered with the one origin it may be sent to. Without one, it is
+  never sent over the network. Workshop registers each MCP token with its server's origin.
+- **FeltKit:** `ctx.fetch(url, { credential: { secret } })`. On FeltKit's server the runtime checks the audience,
+  resolves the secret under `secrets.use` (audited) and attaches it, and never follows a redirect while a credential
+  is attached. With `feltkit({ egress: { artifact: "granted-origins" } })`, an AppBoundry build declares one network@1
+  destination, `fetch` (`origins: "granted"`, workspace credential), and the guest maps `ctx.fetch` to `net.fetch`.
+  Without that option the build still refuses `ctx.fetch`.
+- **AppBoundry:** a destination may declare `credential.source: "workspace"` (needs `secrets@1`). `net.fetch` then takes
+  a secret reference: the host checks the caller's workspace, `secrets.use` and the audience, then attaches the value.
+  The guest still cannot set the credential header, and a grant cannot attach a deployment credential to such a
+  destination.
+- **Catalog:** `ctx.model.catalog()` (FeltKit runtime, and the host's `model.catalog` on model@2). Workshop's
+  `providers.catalog` and `providers.connect` are now actions that ask for it.
+- **Evidence:** `docs/evidence/appboundry-host-run.md`.
+- **Tests:**
+  - AppBoundry `workspace-egress.test.ts`: audience, workspace, forged header, no audience.
+  - FeltKit `workspace-model.test.ts`: the same checks on FeltKit's server, plus redirects. A mutation check confirmed
+    the test fails when the audience check is removed.
+
+Note for anyone testing an artifact host by hand: jobs run as the person who queued them, re-resolved at run time,
+so a test must use a provisioned workspace, not an ad-hoc principal. This is correct behaviour, not a gap.

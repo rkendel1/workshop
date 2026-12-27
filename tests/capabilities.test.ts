@@ -24,7 +24,7 @@ async function setup(options: { clock?: ReturnType<typeof manualClock> } = {}) {
   });
   const { id: tenant } = await t.provisionTenant("Acme", ADA);
   const ada = t.as(ADA, { tenant });
-  const { id: providerId } = await ada.mutation(api.providers.connect, { name: "OpenAI", provider: "openai", apiKey: KEY, chatModel: "test-chat", embeddingModel: "test-embed" });
+  const { id: providerId } = await ada.action(api.providers.connect, { name: "OpenAI", provider: "openai", apiKey: KEY, chatModel: "test-chat", embeddingModel: "test-embed" });
   await ada.mutation(api.settings.setDefaultModel, { providerId, model: "test-chat" });
   const drain = async (rounds = 6) => {
     for (let i = 0; i < rounds; i++) {
@@ -46,7 +46,7 @@ test("providers: the key goes to custody and never comes back; testing, refusal,
     assert.deepEqual([ok.ok, ok.models], [true, ["test-chat", "test-embed"]], "the provider's own model list");
     assert.equal(((await ada.query(api.providers.list, {})) as any[])[0].status, "ok");
 
-    const { id: bad } = await ada.mutation(api.providers.connect, { name: "Wrong key", provider: "openai", apiKey: "sk-wrong", chatModel: "test-chat" });
+    const { id: bad } = await ada.action(api.providers.connect, { name: "Wrong key", provider: "openai", apiKey: "sk-wrong", chatModel: "test-chat" });
     const refused = (await ada.action(api.providers.test, { id: bad })) as any;
     assert.equal(refused.ok, false);
     assert.equal(refused.error.code, "CONFIGURATION");
@@ -56,7 +56,7 @@ test("providers: the key goes to custody and never comes back; testing, refusal,
 
     await t.tenancy!.provision({ tenantId: tenant, principal: { id: "lin", type: "user" }, role: "member" }, "test");
     const lin = t.as({ id: "lin", type: "user", roles: ["person"] }, { tenant });
-    await assert.rejects(lin.mutation(api.providers.connect, { name: "x", provider: "openai", apiKey: "sk-x" }), { code: "FORBIDDEN" }, "a member cannot connect keys");
+    await assert.rejects(lin.action(api.providers.connect, { name: "x", provider: "openai", apiKey: "sk-x" }), { code: "FORBIDDEN" }, "a member cannot connect keys");
     assert.equal(((await lin.query(api.providers.list, {})) as any[]).length, 2, "but uses the workspace's providers");
     const { id: other } = await t.provisionTenant("Globex", ADA);
     assert.equal(((await t.as(ADA, { tenant: other }).query(api.providers.list, {})) as any[]).length, 0, "another workspace has none of them");

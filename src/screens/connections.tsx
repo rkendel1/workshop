@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAction, useAuth, useMutation, useQuery } from "@feltdb/feltkit/react";
 import { api } from "../../feltkit/_generated/api";
 import { ago, Empty, Failure, Field, Loading, Modal, PageHead, Status, Toggle, useRun } from "../ui";
@@ -86,8 +86,13 @@ function EditProvider({ p, onClose, update, rotate }: { p: any; onClose(): void;
 }
 
 function AddProvider({ onClose }: { onClose(): void }) {
-  const catalog = useQuery(api.providers.catalog, {});
-  const connect = useMutation(api.providers.connect);
+  const catalogAction = useAction(api.providers.catalog);
+  const [catalog, setCatalog] = useState<any[] | undefined>(undefined);
+  useEffect(() => {
+    void catalogAction.run({}).then((c) => setCatalog(c as any[]), () => setCatalog([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const connect = useAction(api.providers.connect);
   const test = useAction(api.providers.test);
   const setDefault = useMutation(api.settings.setDefaultModel);
   const [f, setF] = useState({ provider: "anthropic", name: "", endpoint: "", apiKey: "", chatModel: "", embeddingModel: "", makeDefault: true });
@@ -95,7 +100,7 @@ function AddProvider({ onClose }: { onClose(): void }) {
   const entry = catalog?.find((c) => c.id === f.provider);
   return (
     <Modal title="Connect a model provider" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !entry || (entry.credential === "required" && !f.apiKey) || (!entry.endpoint && !f.endpoint)} onClick={() => run(async () => {
-      const { id } = await connect({ name: f.name || entry!.name, provider: f.provider, ...(f.endpoint ? { endpoint: f.endpoint } : {}), ...(f.apiKey ? { apiKey: f.apiKey } : {}), ...(f.chatModel ? { chatModel: f.chatModel } : {}), ...(f.embeddingModel ? { embeddingModel: f.embeddingModel } : {}) });
+      const { id } = (await connect.run({ name: f.name || entry!.name, provider: f.provider, ...(f.endpoint ? { endpoint: f.endpoint } : {}), ...(f.apiKey ? { apiKey: f.apiKey } : {}), ...(f.chatModel ? { chatModel: f.chatModel } : {}), ...(f.embeddingModel ? { embeddingModel: f.embeddingModel } : {}) })) as { id: string };
       const t = (await test.run({ id })) as any;
       if (f.makeDefault && (f.chatModel || t.models?.[0])) await setDefault({ providerId: id, model: f.chatModel || t.models[0] });
       onClose();
@@ -104,7 +109,7 @@ function AddProvider({ onClose }: { onClose(): void }) {
       <Field label="Name" hint="How it appears in Workshop."><input className="input" placeholder={entry?.name} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
       {entry?.customEndpoint ? <Field label="Endpoint" hint={entry.endpoint ? `Default: ${entry.endpoint}` : "Your server's OpenAI-compatible base URL."}><input className="input" value={f.endpoint} onChange={(e) => setF({ ...f, endpoint: e.target.value })} placeholder={entry.endpoint ?? "https://…/v1"} /></Field> : null}
       {entry?.credential !== "none" ? <Field label={`API key${entry?.credential === "optional" ? " (optional)" : ""}`} hint="Sent once, kept sealed in this workspace's custody, used only for calls you make. Never shown again."><input className="input" type="password" autoComplete="off" value={f.apiKey} onChange={(e) => setF({ ...f, apiKey: e.target.value })} /></Field> : null}
-      <Field label="Chat model" hint="Leave empty to pick from the models the provider lists after testing."><input className="input" aria-label="Chat model" list="suggested" value={f.chatModel} onChange={(e) => setF({ ...f, chatModel: e.target.value })} /><datalist id="suggested">{entry?.suggested.map((m) => <option key={m} value={m} />)}</datalist></Field>
+      <Field label="Chat model" hint="Leave empty to pick from the models the provider lists after testing."><input className="input" aria-label="Chat model" list="suggested" value={f.chatModel} onChange={(e) => setF({ ...f, chatModel: e.target.value })} /><datalist id="suggested">{entry?.suggested.map((m: string) => <option key={m} value={m} />)}</datalist></Field>
       {entry?.embeddings ? <Field label="Embeddings model (optional)" hint="Enables semantic search in knowledge and memory."><input className="input" value={f.embeddingModel} onChange={(e) => setF({ ...f, embeddingModel: e.target.value })} placeholder="text-embedding-3-small" /></Field> : null}
       <Toggle checked={f.makeDefault} onChange={(makeDefault) => setF({ ...f, makeDefault })} label="Make it my default model" />
       <Failure error={error} />

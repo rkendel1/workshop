@@ -17,7 +17,7 @@ test("real Anthropic: puppies on Monday inform business ideas on Wednesday; off 
   try {
     const { id: tenant } = await t.provisionTenant("Acme", { id: "ada", roles: ["person"] });
     const ada = t.as({ id: "ada", type: "user", roles: ["person"] }, { tenant });
-    const { id: providerId } = await ada.mutation(api.providers.connect, { name: "Anthropic", provider: "anthropic", apiKey: KEY!, chatModel: MODEL });
+    const { id: providerId } = await ada.action(api.providers.connect, { name: "Anthropic", provider: "anthropic", apiKey: KEY!, chatModel: MODEL });
     const tested = (await ada.action(api.providers.test, { id: providerId })) as any;
     assert.equal(tested.ok, true, JSON.stringify(tested));
     assert.ok(tested.models.includes(MODEL), `the provider lists ${MODEL}`);

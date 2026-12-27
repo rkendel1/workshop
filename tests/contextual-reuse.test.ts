@@ -24,7 +24,7 @@ async function setup() {
   // 1. Create a user, in a workspace.
   const { id: tenant } = await t.provisionTenant("Acme", { id: "ada", roles: ["person"] });
   const ada = t.as({ id: "ada", type: "user", roles: ["person"] }, { tenant });
-  const { id: providerId } = await ada.mutation(api.providers.connect, { name: "OpenAI", provider: "openai", apiKey: KEY, chatModel: "test-chat" });
+  const { id: providerId } = await ada.action(api.providers.connect, { name: "OpenAI", provider: "openai", apiKey: KEY, chatModel: "test-chat" });
   await ada.mutation(api.settings.setDefaultModel, { providerId, model: "test-chat" });
   const chat = async (who: typeof ada, conversationId: string, content: string) => {
     const before = provider.chats().length;
