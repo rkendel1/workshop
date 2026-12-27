@@ -1,11 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
-import type { EveFact } from "@feltdb/feltkit/client";
+import { cloneElement, isValidElement, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { describe } from "../shared/rules";
 
-export type Screen = "home" | "work" | "context" | "decisions" | "agent" | "activity" | "team";
+export type Screen = "home" | "chat" | "agents" | "knowledge" | "connections" | "workflows" | "memory" | "runs" | "evaluations" | "settings";
 
-export function ago(at: number | string | undefined): string {
-  if (at === undefined) return "";
+export function ago(at: number | string | undefined | null): string {
+  if (at === undefined || at === null) return "";
   const ms = Date.now() - (typeof at === "number" ? at : Date.parse(at));
   const s = Math.round(ms / 1000);
   if (s < 45) return "just now";
@@ -17,7 +16,11 @@ export function ago(at: number | string | undefined): string {
   return d < 14 ? `${d} d ago` : new Date(Date.now() - ms).toLocaleDateString();
 }
 
-/** Re-render every 30 s so "5 min ago" stays true. */
+export function ms(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  return n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`;
+}
+
 export function useTick(): void {
   const [, set] = useState(0);
   useEffect(() => {
@@ -26,18 +29,12 @@ export function useTick(): void {
   }, []);
 }
 
-export function who(actor: { id: string; type?: string; name?: string } | undefined, members?: Map<string, string>): string {
-  if (!actor) return "Someone";
-  if (actor.type === "agent" || actor.id.startsWith("worker:eve-")) return "Crew agent";
-  return actor.name ?? members?.get(actor.id) ?? actor.id;
-}
-
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
       <strong>{title}</strong>
-      {children ? <span className="small">{children}</span> : null}
-      {action}
+      {children ? <span className="small" style={{ maxWidth: "52ch" }}>{children}</span> : null}
+      {action ? <div style={{ marginTop: 8 }}>{action}</div> : null}
     </div>
   );
 }
@@ -75,105 +72,95 @@ export function useRun(): { busy: boolean; error: unknown; run: (fn: () => Promi
   };
 }
 
-export const SOURCE_LABEL: Record<string, string> = { person: "Person", agent: "Agent", external: "External source", starter: "Starter" };
-export const CONFIDENCE: Record<string, { label: string; tone: string }> = {
-  hypothesis: { label: "Hypothesis", tone: "outline" },
-  unverified: { label: "Unverified", tone: "warn" },
-  verified: { label: "Verified", tone: "ok" },
-};
-export const WS_STATUS: Record<string, string> = { "not-started": "Not started", "on-track": "On track", "at-risk": "At risk", blocked: "Blocked", done: "Done" };
-export const TASK_STATUS: Record<string, string> = { open: "Open", ready: "Ready", blocked: "Blocked", claimed: "Claimed", in_progress: "In progress", completed: "Done", failed: "Failed", cancelled: "Cancelled" };
-
-export function SourceBadge({ source }: { source: string }) {
-  return <span className={`badge ${source === "agent" ? "agent" : ""}`}>{SOURCE_LABEL[source] ?? source}</span>;
-}
-export function ConfidenceBadge({ confidence }: { confidence: string }) {
-  const c = CONFIDENCE[confidence] ?? { label: confidence, tone: "" };
-  return <span className={`badge ${c.tone}`}>{c.label}</span>;
+export function PageHead({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="page-head">
+      <div>
+        <h1>{title}</h1>
+        {subtitle ? <p>{subtitle}</p> : null}
+      </div>
+      {actions ? <div className="row">{actions}</div> : null}
+    </div>
+  );
 }
 
-// ---- the agent's sessions, read from eve's facts ------------------------------------------------------------------
-
-export type TranscriptEntry =
-  | { kind: "user"; key: string; text: string; by: string }
-  | { kind: "assistant"; key: string; text: string }
-  | { kind: "call"; key: string; callId: string; tool: string; input: unknown; outcome?: string; output?: unknown; clearedBy?: string }
-  | { kind: "approval"; key: string; interactionId: string; prompt: string; callId?: string; outcome?: string };
-
-export type SessionState = "working" | "waiting" | "idle" | "failed";
-
-/** A session's transcript and state, derived only from what eve recorded. */
-export function readSession(facts: EveFact[]): { entries: TranscriptEntry[]; state: SessionState; waiting: Array<{ interactionId: string; prompt: string; tool?: string; input?: unknown }> } {
-  const entries: TranscriptEntry[] = [];
-  const calls = new Map<string, Extract<TranscriptEntry, { kind: "call" }>>();
-  const approvals = new Map<string, Extract<TranscriptEntry, { kind: "approval" }>>();
-  const deliveries = new Map<string, string>();
-  let state: SessionState = "idle";
-  facts.forEach((f, i) => {
-    const d = (f.data ?? {}) as Record<string, any>;
-    switch (f.type) {
-      case "delivery.admitted":
-        deliveries.set(d.deliveryId, String(d.principal?.id ?? "").split(":").pop() ?? "");
-        break;
-      case "delivery.consumed": {
-        const text = (d.parts ?? []).filter((p: any) => p.kind === "text").map((p: any) => p.text).join("\n");
-        if (text) entries.push({ kind: "user", key: `u${i}`, text, by: deliveries.get(d.deliveryId) ?? "" });
-        break;
-      }
-      case "content.completed":
-        if (d.kind === "text" && d.phase === "reply" && d.value) entries.push({ kind: "assistant", key: `a${i}`, text: String(d.value) });
-        break;
-      case "call.requested": {
-        const entry = { kind: "call" as const, key: `c${d.callId}`, callId: d.callId, tool: d.capability?.name ?? "tool", input: d.input };
-        calls.set(d.callId, entry);
-        entries.push(entry);
-        break;
-      }
-      case "call.started":
-        if (calls.get(d.callId) && d.clearedBy?.interactionId) calls.get(d.callId)!.clearedBy = d.clearedBy.interactionId;
-        break;
-      case "call.settled":
-        if (calls.get(d.callId)) Object.assign(calls.get(d.callId)!, { outcome: d.outcome, output: d.output ?? d.error });
-        break;
-      case "interaction.opened": {
-        const entry = { kind: "approval" as const, key: `i${d.interactionId}`, interactionId: d.interactionId, prompt: d.request?.prompt ?? "Approve?", callId: d.subject?.callId };
-        approvals.set(d.interactionId, entry);
-        entries.push(entry);
-        break;
-      }
-      case "interaction.settled":
-        if (approvals.get(d.interactionId)) approvals.get(d.interactionId)!.outcome = d.response?.optionId === "approve" ? "approved" : d.outcome === "accepted" ? "denied" : d.outcome;
-        break;
-      case "turn.started":
-        state = "working";
-        break;
-      case "turn.paused":
-        state = "waiting";
-        break;
-      case "turn.settled":
-        state = d.outcome === "failed" ? "failed" : "idle";
-        break;
-    }
-  });
-  const waiting = [...approvals.values()].filter((a) => !a.outcome).map((a) => {
-    const call = a.callId ? calls.get(a.callId) : undefined;
-    return { interactionId: a.interactionId, prompt: a.prompt, ...(call ? { tool: call.tool, input: call.input } : {}) };
-  });
-  if (waiting.length) state = "waiting";
-  return { entries, state, waiting };
+export function Modal({ title, onClose, children, footer }: { title: string; onClose(): void; children: ReactNode; footer?: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="modal-head">
+          <h2>{title}</h2>
+          <button className="btn ghost small" onClick={onClose} aria-label="Close">✕</button>
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer ? <div className="modal-foot">{footer}</div> : null}
+      </div>
+    </div>
+  );
 }
 
-export const TOOL_LABEL: Record<string, string> = {
-  crew_workspace_overview: "Read the workspace",
-  crew_context_search: "Searched the workspace",
-  crew_context_read: "Read a context item",
-  crew_context_record: "Recorded in context",
-  crew_artifacts_create: "Created an artifact",
-  crew_decisions_propose: "Proposed a decision",
-  crew_tasks_list: "Read the tasks",
-  crew_tasks_add: "Add a task",
-  crew_tasks_note: "Noted progress",
-  crew_workstreams_update: "Change a workstream's status",
-  web_search: "Searched the web",
-  web_fetch: "Read a web page",
-};
+/** A labelled control. A single input, select or textarea child is linked to its label (and hint) automatically. */
+export function Field({ label, hint, children, htmlFor }: { label: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
+  const auto = useId();
+  const control = isValidElement(children) && typeof children.type === "string" && ["input", "select", "textarea"].includes(children.type);
+  const id = htmlFor ?? (control ? ((children.props as { id?: string }).id ?? auto) : undefined);
+  const hintId = hint ? `${auto}-hint` : undefined;
+  return (
+    <div className="field" role={control || htmlFor ? undefined : "group"} aria-label={control || htmlFor ? undefined : label}>
+      {id ? <label htmlFor={id}>{label}</label> : <span className="field-label">{label}</span>}
+      {control ? cloneElement(children as ReactElement<Record<string, unknown>>, { id, ...(hintId ? { "aria-describedby": hintId } : {}) }) : children}
+      {hint ? <span className="hint" id={hintId}>{hint}</span> : null}
+    </div>
+  );
+}
+
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange(v: boolean): void; label: ReactNode; disabled?: boolean }) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+export function Status({ status }: { status: string }) {
+  const tone = status === "ok" || status === "completed" || status === "ready" || status === "succeeded" ? "ok" : status === "failed" || status === "rejected" || status === "refused" ? "danger" : status === "running" || status === "processing" || status === "queued" || status === "waiting" || status === "proposed" || status === "awaiting_approval" || status === "untested" ? "warn" : "";
+  const label = status.replace(/_/g, " ");
+  return <span className={`badge ${tone}`}>{label}</span>;
+}
+
+/** Multi-select as checkboxes (agents' tools, collections, handoffs). */
+export function Checklist({ options, value, onChange, empty }: { options: Array<{ id: string; label: ReactNode; hint?: ReactNode }>; value: string[]; onChange(v: string[]): void; empty?: ReactNode }) {
+  if (!options.length) return <span className="small muted">{empty ?? "Nothing to choose yet."}</span>;
+  return (
+    <div className="stack tight">
+      {options.map((o) => (
+        <label key={o.id} className="check">
+          <input type="checkbox" checked={value.includes(o.id)} onChange={(e) => onChange(e.target.checked ? [...value, o.id] : value.filter((v) => v !== o.id))} />
+          <span>{o.label}{o.hint ? <span className="tiny muted"> · {o.hint}</span> : null}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** Navigate inside the app (hash routes: #/chat/<id>, #/runs/<id>, ...). */
+export function go(path: string) {
+  window.location.hash = `#/${path}`;
+}
+
+export function useRoute(): string[] {
+  const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const on = () => setRoute(read());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return route;
+}

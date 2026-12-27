@@ -37,7 +37,9 @@ const OPTIONS: Array<{ theme: Theme; label: string; icon: ReactNode }> = [
 /** The light / dark / system switch in the top bar. */
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(stored);
-  useEffect(() => apply(theme), [theme]);
+  useEffect(() => {
+    apply(theme);
+  }, [theme]);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => e.key === KEY && setTheme(stored());
     window.addEventListener("storage", onStorage);
