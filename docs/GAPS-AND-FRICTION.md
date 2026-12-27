@@ -1,6 +1,6 @@
 # Workshop: gaps and friction log
 
-A running log, kept while building Workshop on FeltKit / FeltDB / AppPort / AppBoundry. Each entry says
+The summary and verdict are in [GAP-REPORT.md](GAP-REPORT.md). This is the running log, kept while building Workshop on FeltKit / FeltDB / AppPort / AppBoundry. Each entry says
 what was found, the evidence, which layer owns it, and what was done about it. Entries are added as they are
 found; nothing here is a plan presented as done.
 
@@ -9,15 +9,15 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 
 | # | Area | Owner | Status |
 |---|---|---|---|
-| G1 | Vector search not reachable from FeltKit apps | FeltKit (and FeltDB server) | fixing upstream (FeltKit) |
-| G2 | No generation with a workspace's own provider key | FeltKit | planned upstream fix |
-| G3 | AppBoundry: actions answered once (no streaming); the model was the deployment's only | AppBoundry + FeltKit | fixed upstream, on branches (appboundry 9fea656: model@2 + streamed deltas; feltkit 2629c08) — not yet merged, released or deployed |
-| G4 | AppBoundry: no workspace secret custody | AppBoundry + FeltKit | fixed upstream, on branches (appboundry 9fea656: secrets@1; feltkit 2629c08: guest + build) — not yet merged, released or deployed |
-| G11 | Authenticated MCP on AppBoundry: FeltKit could not map `ctx.fetch` to network@1 granted origins, and the host could not attach a workspace's secret to an outbound request | FeltKit + AppBoundry | fixed upstream, on branches (slice 3) — not yet merged, released or deployed |
-| G12 | The provider catalog came from `@appport/services`, a Node bundle an artifact cannot include | FeltKit + AppBoundry | fixed upstream, on branches: `ctx.model.catalog()`, answered by the host on model@2 |
+| G1 | Vector search not reachable from FeltKit apps | FeltKit (and FeltDB server) | fixed upstream, merged (FeltKit `main`); indexed search / HTTP API still open in FeltDB |
+| G2 | No generation with a workspace's own provider key | FeltKit | fixed upstream, merged (FeltKit `main`) |
+| G3 | AppBoundry: actions answered once (no streaming); the model was the deployment's only | AppBoundry + FeltKit | fixed upstream, merged to `main` (appboundry 8af26a8, feltkit d57f56c) — not released or deployed |
+| G4 | AppBoundry: no workspace secret custody | AppBoundry + FeltKit | fixed upstream, merged to `main` — not released or deployed |
+| G11 | Authenticated MCP on AppBoundry: FeltKit could not map `ctx.fetch` to network@1 granted origins, and the host could not attach a workspace's secret to an outbound request | FeltKit + AppBoundry | fixed upstream, merged to `main` — not released or deployed |
+| G12 | The provider catalog came from `@appport/services`, a Node bundle an artifact cannot include | FeltKit + AppBoundry | fixed upstream, merged to `main`: `ctx.model.catalog()`, answered by the host on model@2 |
 | F5 | An app with zero collections fails the AppBoundry build with an empty list of issues | FeltKit | friction |
 | G5 | eve agents / `app.agent` / `ctx.agent` refused on AppBoundry | AppBoundry | open |
-| G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | planned with G2 |
+| G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | fixed upstream, merged: `ctx.model.embed({ using })` |
 | G8 | Generation messages carry text only (no images/documents) | AppPort Services | open (Workshop attaches text files only) |
 | G9 | Schedules unreachable from function code; pinned AppPort Services 0.26 jobs ignore an injected clock | FeltKit / AppPort Services | built around (delayed-job re-arming) |
 | G10 | No MCP client in AppPort (server only) | AppPort | built around (minimal client in Workshop over FeltKit egress) |
