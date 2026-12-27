@@ -88,7 +88,7 @@ Tests were checked against deliberately broken code (mutation checks). Each of t
 
 | What | What is missing from the proof |
 |---|---|
-| **Everything on appboundry.com** | Nothing has been deployed. Needs: <br>• an AppBoundry release containing `8af26a8`, installed on the hosted service; <br>• the operator's `APPBOUNDRY_SECRETS_KEY`; <br>• network grants for each MCP server's origin; <br>• an organization deploy token approved by a person on the portal. |
+| **Everything on appboundry.com** | Nothing has been deployed. Needs: <br>• an AppBoundry release containing `50b95a8`, installed on the hosted service; <br>• the operator's `APPBOUNDRY_SECRETS_KEY`; <br>• network grants for each MCP server's origin; <br>• an organization deploy token approved by a person on the portal. |
 | The web UI on the AppBoundry host | The frontend is in the artifact (6 files), but no browser session was run against the host. Screenshots are from FeltKit's server. |
 | Semantic retrieval with a real embeddings model | Only an Anthropic key was available, and Anthropic has no embeddings API. Semantic vectors were tested against a loopback OpenAI-compatible server. The default path, lexical vectors, is deterministic and tested. |
 | Providers other than Anthropic | OpenAI, Ollama, OpenCode and custom are tested against loopback servers speaking their real wire formats, not live services. |
