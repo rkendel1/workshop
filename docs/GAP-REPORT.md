@@ -29,9 +29,9 @@ summary and the verdict.
 
 | Repository | `main` now | Work merged |
 |---|---|---|
-| rkendel1/feltkit | `0c579af` | `1be9adf` vector search + workspace models; `2629c08` AppBoundry secrets/model@2 guest; `0d7be1d` credentialed `ctx.fetch`, granted-origin egress, `ctx.model.catalog`; merge with upstream `main` (one import conflict, resolved); `0c579af` services in actions (G13) |
+| rkendel1/feltkit | `1260326` | `1be9adf` vector search + workspace models; `2629c08` AppBoundry secrets/model@2 guest; `0d7be1d` credentialed `ctx.fetch`, granted-origin egress, `ctx.model.catalog`; merge with upstream `main` (one import conflict, resolved); `0c579af` services in actions (G13); `1260326` action service writes refused at build (G14) |
 | rkendel1/appboundry | `50b95a8` | `9fea656` secrets@1, model@2, streamed deltas; `bac5e83` workspace credentials on egress, secret audiences, `model.catalog`; merge with upstream `main` (no conflicts); `50b95a8` services in actions (G13) |
-| rkendel1/workshop | `main` (new) | the whole application, vendoring FeltKit built from `0c579af` |
+| rkendel1/workshop | `main` (new) | the whole application, vendoring FeltKit built from `1260326` |
 
 How it was merged:
 
@@ -46,7 +46,7 @@ How it was merged:
 |---|---|---|
 | FeltKit, full | `npm test` in `packages/sdk` | 1555 tests: **1547 pass**, 6 skipped, **1 fail**. The failure is `generation.test.ts` "real provider", where the AI Gateway answered HTTP 402 (insufficient credit). That is the environment's account, not code; it failed the same way before any change here. |
 | AppBoundry host, full | `npx vitest run packages/appboundry-host` | 561 tests: **491 pass**, 66 skipped, **4 fail**. The same 4 fail on unmodified code (checked by stashing all changes): `cross-runtime-conformance`, `identity-declarations` (CLI), `sleep` ×2, `transactions` (operator retry). They exercise the command-line tool and process lifecycle. |
-| FeltKit, AppBoundry/egress/secrets/services/vector/workspace suites after G13 | `node --import tsx --import ./test/isolate-env.ts --test …` | 191 tests: **190 pass**, 1 skipped (needs `ANTHROPIC_API_KEY`) |
+| FeltKit, AppBoundry/egress/secrets/services/vector/workspace suites after G13 and G14 | `node --import tsx --import ./test/isolate-env.ts --test …` | 192 tests: **191 pass**, 1 skipped (needs `ANTHROPIC_API_KEY`) |
 | Workshop | `node --import tsx --test tests/contextual-reuse.test.ts tests/capabilities.test.ts` | **7/7 pass** |
 | Workshop, real Claude | `tests/contextual-reuse.anthropic.test.ts` (`claude-sonnet-5-6`) | **pass**, 22.7 s |
 | Workshop on an AppBoundry host, real Claude | `npx tsx tests/appboundry/workshop-on-appboundry.mts` | **pass**, all sections (providers, chat, learning, reuse, MCP, knowledge, capability tool, workflow, evaluations); output in [`evidence/appboundry-host-run.md`](evidence/appboundry-host-run.md) |
@@ -115,7 +115,6 @@ Tests were checked against deliberately broken code (mutation checks). Each of t
 | G8 | Messages are text only (no image or document parts) | AppPort Services | attachments limited to text files; images and PDFs are refused with a reason |
 | G9 | No `ctx.services.schedules`; 0.27 (which fixes the job clock) unpublished | FeltKit / AppPort Services | built around with self-re-arming delayed jobs |
 | G10 | No MCP client in AppPort (server only) | AppPort | built around: a minimal client in Workshop over `ctx.fetch`. Candidate to move to AppPort. |
-| G14 | Service writes from an action: allowed on FeltKit's server (file upload), not on AppBoundry; the build does not flag it | FeltKit | none (Workshop writes services only from mutations); a portability trap for other apps |
 | F5 | Zero collections → AppBoundry build fails with an empty list of issues | FeltKit | none (friction) |
 | — | Release: FeltKit's version is still 0.6.14 (Workshop vendors a tarball built from `main`); AppBoundry is not released | owners | blocks a normal `npm install` and the hosted deploy |
 
@@ -144,16 +143,16 @@ These are refusals by design, kept as they are:
 | G11 | FeltKit + AppBoundry | secret audiences; `ctx.fetch({ credential })`; granted-origin egress with workspace credentials |
 | G12 | FeltKit + AppBoundry | `ctx.model.catalog()` / `model.catalog` |
 | G13 | FeltKit + AppBoundry | an action reads the services (read-only, bound to its principal); found by the extended host run |
+| G14 | FeltKit | the AppBoundry build refuses a service write in an action's own handler; a write through a helper is refused by name at run time |
 
 All changes are additive. Existing apps and artifacts are unaffected: the suites above pass, apart from the failures
 listed, which are unchanged.
 
 ## Next steps, in order
 
-1. Release FeltKit (with `0c579af`) and AppBoundry (with `50b95a8`). Then point Workshop at the published FeltKit
+1. Release FeltKit (with `1260326`) and AppBoundry (with `50b95a8`). Then point Workshop at the published FeltKit
    instead of the vendored tarball.
 2. Install that AppBoundry runtime on the hosted service. Set `APPBOUNDRY_SECRETS_KEY` there.
 3. Approve a deploy token on appboundry.com, deploy `workshop.app`, grant MCP origins, and repeat the host run and a
    browser walkthrough against the hosted URL. That is the hosted proof this report cannot yet claim.
-4. FeltKit: flag a service write from an action in the AppBoundry build (G14).
-5. Upstream items in AppPort Services (G7, F3, G8, G9) and AppPort (G10).
+4. Upstream items in AppPort Services (G7, F3, G8, G9) and AppPort (G10).
