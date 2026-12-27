@@ -149,7 +149,7 @@ export const recall = app.query({
     }
     const ranked = [...scored.values()]
       .map((e) => ({ e, score: e.reason === "profile" && e.lexical === undefined && e.semantic === undefined ? 0 : hybridScore(e.lexical, e.semantic) }))
-      .sort((a, b) => b.score - a.score || String(b.e.item.createdAt).localeCompare(String(a.e.item.createdAt)))
+      .sort((a, b) => b.score - a.score || b.e.item.createdAt - a.e.item.createdAt || (a.e.item.id < b.e.item.id ? -1 : 1))
       .slice(0, limit ?? 6);
     return { enabled: true, reason: gate.reason, candidates: ranked.map(({ e, score }) => candidateView(e.item, score, e.reason)) };
   },

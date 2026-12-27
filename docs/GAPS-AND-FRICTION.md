@@ -11,8 +11,9 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 |---|---|---|---|
 | G1 | Vector search not reachable from FeltKit apps | FeltKit (and FeltDB server) | fixing upstream (FeltKit) |
 | G2 | No generation with a workspace's own provider key | FeltKit | planned upstream fix |
-| G3 | Streaming actions / model calls refused or limited on AppBoundry | AppBoundry | open |
-| G4 | `ctx.secrets` refused on AppBoundry | AppBoundry / AppPort Services | open |
+| G3 | AppBoundry: actions answer once (no streaming); the model is the deployment's (model@1) | AppBoundry | being closed (user chose to close AppBoundry gaps) |
+| G4 | AppBoundry: no tenant secret custody (AppPort's `SecretCustody` is 'implemented by the host'; the host implements only an operator-granted resolver) | AppBoundry | being closed |
+| G11 | AppBoundry: no outbound network for artifact code (`ctx.fetch` refused at build), so user-added MCP servers cannot work | AppBoundry | open |
 | G5 | eve agents / `app.agent` / `ctx.agent` refused on AppBoundry | AppBoundry | open |
 | G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | planned with G2 |
 | G8 | Generation messages carry text only (no images/documents) | AppPort Services | open (Workshop attaches text files only) |
@@ -148,3 +149,15 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
   user-supplied URLs).
 - **Built around:** `shared/mcp.ts`, a minimal Streamable HTTP client (initialize, tools/list, tools/call) whose
   transport is `ctx.fetch`. Candidate to move to AppPort.
+
+## AppBoundry, in its own words (rkendel1/appboundry docs/artifact-runtime.md, 2026-12-27)
+
+- `model@1`: "**The deployment owns the model.** … A guest cannot name another model, endpoint, protocol or credential:
+  anything else in its request is ignored." → a per-workspace key cannot be used, and an unknown field is silently
+  ignored (so a newer guest asking for a workspace key would get the deployment's model unless the operation is new).
+- "**Not streamed.** The guest ABI answers a host operation once"; Known limits: "An action asked for as a stream is
+  answered with its one result; events it emits while running are not delivered."
+- Custody: AppPort Services `SecretCustody` says "implemented by the HOST"; `appboundry-host/src/file-storage.ts` has
+  only `fileStorageCustody`, a read-only resolver for the operator's storage grant.
+- `feltkit build --target appboundry` on Workshop refused: `ctx.fetch` (connections.ts, the MCP client) and
+  `localeCompare` (context.ts; fixed: ordering is now explicit).
