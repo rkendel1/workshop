@@ -414,7 +414,7 @@ export const extract = app.action({
       const g = await ctx.model.generate({
         messages: [{ role: "system", content: EXTRACTION_PROMPT }, { role: "user", content: `KNOWN:\n${known}\n\nCONVERSATION:\n${transcript}` }],
         maxTokens: 800,
-        temperature: 0,
+        // No temperature: current Anthropic models refuse it (docs/GAPS-AND-FRICTION.md F3).
         stream: false,
         using: usingOf(input.provider, input.provider.model) as never,
       });

@@ -6,12 +6,15 @@ import type * as app_module from "../app.js";
 import type * as chat_module from "../chat.js";
 import type * as connections_module from "../connections.js";
 import type * as context_module from "../context.js";
+import type * as evals_module from "../evals.js";
+import type * as graphs_module from "../graphs.js";
 import type * as knowledge_module from "../knowledge.js";
 import type * as model_module from "../model.js";
 import type * as providers_module from "../providers.js";
 import type * as runs_module from "../runs.js";
 import type * as settings_module from "../settings.js";
 import type * as turn_module from "../turn.js";
+import type * as workflows_module from "../workflows.js";
 
 /** Typed references to every query and mutation. Type-only imports: no backend code reaches the browser. */
-export const api = createApi<{ "agents": typeof agents_module; "app": typeof app_module; "chat": typeof chat_module; "connections": typeof connections_module; "context": typeof context_module; "knowledge": typeof knowledge_module; "model": typeof model_module; "providers": typeof providers_module; "runs": typeof runs_module; "settings": typeof settings_module; "turn": typeof turn_module }>();
+export const api = createApi<{ "agents": typeof agents_module; "app": typeof app_module; "chat": typeof chat_module; "connections": typeof connections_module; "context": typeof context_module; "evals": typeof evals_module; "graphs": typeof graphs_module; "knowledge": typeof knowledge_module; "model": typeof model_module; "providers": typeof providers_module; "runs": typeof runs_module; "settings": typeof settings_module; "turn": typeof turn_module; "workflows": typeof workflows_module }>();

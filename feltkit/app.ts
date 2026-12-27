@@ -59,6 +59,9 @@ export const app = feltkit({
       handlers: {
         "workshop.ingest": "knowledge:ingest",
         "workshop.extract": "context:extract",
+        "workshop.schedule": "workflows:scheduledJob",
+        "graphs.step": "graphs:step",
+        "graphs.effect": "graphs:performEffect",
       },
     },
   },

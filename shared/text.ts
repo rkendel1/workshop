@@ -26,8 +26,15 @@ export function words(text: string): string[] {
   return out;
 }
 
-/** A light, predictable plural fold: puppies → puppy, ideas → idea, businesses → business. */
+/** A light, predictable fold of plurals and -ing/-ed: puppies → puppy, ideas → idea, shipping → ship. */
 export function stem(word: string): string {
+  // -ing / -ed: shipping → ship, trained → train, shipped → ship (double consonant undone).
+  for (const suffix of ["ing", "ed"]) {
+    if (word.length > suffix.length + 3 && word.endsWith(suffix)) {
+      const base = word.slice(0, -suffix.length);
+      return /([b-df-hj-np-tv-z])\1$/.test(base) && !/(ll|ss|zz)$/.test(base) ? base.slice(0, -1) : base;
+    }
+  }
   if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
   if (word.length > 5 && word.endsWith("sses")) return word.slice(0, -2);
   if (word.length > 4 && word.endsWith("es") && /(ch|sh|x|ss)es$/.test(word)) return word.slice(0, -2);

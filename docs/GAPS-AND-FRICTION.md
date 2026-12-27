@@ -15,9 +15,14 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 | G4 | `ctx.secrets` refused on AppBoundry | AppBoundry / AppPort Services | open |
 | G5 | eve agents / `app.agent` / `ctx.agent` refused on AppBoundry | AppBoundry | open |
 | G6 | Embeddings only via environment-wide Intelligence selection | FeltKit / AppPort Services | planned with G2 |
+| G8 | Generation messages carry text only (no images/documents) | AppPort Services | open (Workshop attaches text files only) |
+| G9 | Schedules unreachable from function code; pinned AppPort Services 0.26 jobs ignore an injected clock | FeltKit / AppPort Services | built around (delayed-job re-arming) |
+| G10 | No MCP client in AppPort (server only) | AppPort | built around (minimal client in Workshop over FeltKit egress) |
+| F4 | Every AppPort capability needs an output (`returns`) schema; an omission fails app load | FeltKit | friction (good rule, surfaced only at load) |
 | F1 | Node version: FeltKit needs Node 26; container had 22 | environment | friction |
 | V1 | Real provider: Anthropic only (`BENCH_API_KEY`); no embeddings provider key in use | verification | partly open |
 | G7 | AppPort Services' Anthropic catalog is a closed, stale list | AppPort Services | built around (FeltKit `using` passes model ids through) |
+| F3 | Current Claude models refuse `temperature`; the shared protocol layer forwards it blindly (HTTP 400, classified `provider_error`/UNAVAILABLE) | AppPort Services | built around |
 | F2 | Docs ship in the package but are large (≈740 KB); key constraints are scattered | FeltKit docs | friction |
 
 ---
@@ -106,3 +111,40 @@ around it; the owning layer still has the gap), **open** (not addressed), **fric
 - **Built around:** FeltKit's workspace path (`using`) passes the model id to the provider and adds
   `ctx.model.models()` (the provider's own list), so Workshop offers what the provider actually serves.
 - **Owner's fix (not done):** AppPort Services: make Anthropic `free` model selection, or discover models from the provider.
+
+## F3. Sampling parameters per model
+
+- **Found (real API, 2026-12-27):** `claude-sonnet-5-6` answers HTTP 400 `` `temperature` is deprecated for this model``.
+  AppPort Services' `streamGeneration` forwards `temperature` whenever it is given; FeltKit classifies the 400 as
+  `provider_error` (`UNAVAILABLE`), which reads as transient although retrying cannot succeed.
+- **Built around:** Workshop sends `temperature` only when a person sets one on a conversation or an agent, and shows
+  the provider's message if the model refuses it.
+- **Owner's fix (not done):** AppPort Services: know which sampling parameters each model accepts (or drop refused ones
+  with a recorded warning), and classify a 4xx `invalid_request_error` as non-retryable.
+
+## G8. Messages are text only
+
+- **Found:** AppPort Services' `GenerationMessage.content` is a string; there are no image or document parts, for any
+  provider protocol. Workshop's chat attachments are therefore text files (text, Markdown, CSV, JSON, HTML) inlined
+  into the turn. Images and PDFs are refused with that reason, not silently dropped.
+- **Owner's fix (not done):** AppPort Services: content parts in `GenerationMessage`, mapped per protocol.
+
+## G9. Schedules from application code, and the job clock
+
+- **Found:** AppPort Services has recurring schedules (`schedules.create`), but FeltKit gives function code
+  `ctx.services.jobs` (with `runAt`) and no `ctx.services.schedules`; and a schedule runs as its creator with no
+  application payload of Workshop's own. Separately, `@appport/services` 0.26.0 (the version FeltKit pins,
+  `>=0.26 <0.27`) does not pass `createServices({ now })` to its job service, so a test clock cannot make a delayed
+  job due; the source repository (0.27.0, unpublished) does.
+- **Built around:** workflow schedules are delayed jobs that start the run and arm the next one; a job whose `due` no
+  longer matches the workflow does nothing, so rescheduling never doubles runs. Tests verify the queued job and run
+  the job's function directly; job timing itself is AppPort Services' to prove.
+- **Owner's fix (not done):** publish AppPort Services 0.27 and widen FeltKit's range; consider `ctx.services.schedules`.
+
+## G10. No MCP client in AppPort
+
+- **Found:** `@appport/mcp` exposes an application as an MCP server (`createMcpServer`), with no client. Off-the-shelf
+  MCP SDK clients call the network with the platform `fetch`, bypassing FeltKit's egress policy (SSRF for
+  user-supplied URLs).
+- **Built around:** `shared/mcp.ts`, a minimal Streamable HTTP client (initialize, tools/list, tools/call) whose
+  transport is `ctx.fetch`. Candidate to move to AppPort.

@@ -58,8 +58,8 @@ export const removeCollection = app.mutation({
   handler: async (ctx, { id }) => {
     const c = await ctx.db.get(collections, id);
     if (!c) fail("NOT_FOUND", "No such collection.");
-    for (const ch of await ctx.db.find(chunks, { collectionId: id }, { limit: 50000 })) await ctx.db.delete(chunks, ch.id);
-    for (const d of await ctx.db.find(documents, { collectionId: id }, { limit: 5000 })) await ctx.db.delete(documents, d.id);
+    await deleteAll(ctx, chunks, { collectionId: id });
+    await deleteAll(ctx, documents, { collectionId: id });
     await ctx.db.delete(collections, id);
     await audit(ctx, "collection", id, "collection.removed", { name: c.name });
   },
@@ -119,13 +119,22 @@ export const addText = app.mutation({
   },
 });
 
+/** Delete every record matching `where`, a page at a time (find() reads at most 10,000 per call). */
+async function deleteAll(ctx: any, collection: any, where: Record<string, unknown>) {
+  for (;;) {
+    const page = await ctx.db.find(collection, where, { limit: 1000 });
+    for (const r of page) await ctx.db.delete(collection, r.id);
+    if (page.length < 1000) return;
+  }
+}
+
 async function addDocument(ctx: any, d: { collectionId: string; name: string; contentType: string; size: number; fileId: string; tags: string[]; replaces?: string }) {
   let version = 1;
   if (d.replaces) {
     const old = await ctx.db.get(documents, d.replaces);
     if (!old || old.collectionId !== d.collectionId) fail("NOT_FOUND", "No such document in this collection.");
     version = old.version + 1;
-    for (const ch of await ctx.db.find(chunks, { documentId: old.id }, { limit: 50000 })) await ctx.db.delete(chunks, ch.id);
+    await deleteAll(ctx, chunks, { documentId: old.id });
     await ctx.db.delete(documents, old.id);
   }
   const now = ctx.now();
@@ -141,7 +150,7 @@ export const removeDocument = app.mutation({
   handler: async (ctx, { id }) => {
     const d = await ctx.db.get(documents, id);
     if (!d) fail("NOT_FOUND", "No such document.");
-    for (const ch of await ctx.db.find(chunks, { documentId: id }, { limit: 50000 })) await ctx.db.delete(chunks, ch.id);
+    await deleteAll(ctx, chunks, { documentId: id });
     await ctx.db.delete(documents, id);
     if (d.fileId) await ctx.services.files.remove(d.fileId).catch(() => undefined);
     await audit(ctx, "collection", d.collectionId, "document.removed", { documentId: id, name: d.name });
@@ -155,7 +164,7 @@ export const setTags = app.mutation({
     const d = await ctx.db.get(documents, id);
     if (!d) fail("NOT_FOUND", "No such document.");
     await ctx.db.patch(documents, id, { tags, updatedAt: ctx.now() });
-    for (const ch of await ctx.db.find(chunks, { documentId: id }, { limit: 50000 })) await ctx.db.patch(chunks, ch.id, { tags });
+    for (const ch of await ctx.db.find(chunks, { documentId: id }, { limit: 10000 })) await ctx.db.patch(chunks, ch.id, { tags });
   },
 });
 

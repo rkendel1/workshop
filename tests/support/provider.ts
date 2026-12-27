@@ -63,7 +63,17 @@ function chatAnswer(body: any): { text?: string; toolCall?: { name: string; args
     const remember = tools.find((t) => t.function.name === "workshop_context_remember");
     if (remember) return { toolCall: { name: remember.function.name, args: JSON.stringify({ text: "Prefers concise answers", kind: "preference", scope: "user" }) } };
   }
-  if (lastMessage?.role === "tool") return { text: `Done: ${lastMessage.content.slice(0, 80)}` };
+  if (tools.length && lastMessage?.role === "user") {
+    const weather = (body.tools as Array<{ function: { name: string; description?: string } }>).find((t) => /get_weather/.test(t.function.description ?? ""));
+    if (weather && /weather/i.test(lastMessage.content)) return { toolCall: { name: weather.function.name, args: JSON.stringify({ city: "Lisbon" }) } };
+    const ticket = (body.tools as Array<{ function: { name: string; description?: string } }>).find((t) => /create_ticket/.test(t.function.description ?? ""));
+    if (ticket && /ticket/i.test(lastMessage.content)) return { toolCall: { name: ticket.function.name, args: JSON.stringify({ title: "Printer jammed" }) } };
+    const handoff = (body.tools as Array<{ function: { name: string; parameters?: any } }>).find((t) => t.function.name === "workshop_handoff");
+    if (handoff && /researcher/i.test(lastMessage.content)) return { toolCall: { name: "workshop_handoff", args: JSON.stringify({ agent: handoff.function.parameters.properties.agent.enum[0], task: "Find one fact about Lisbon" }) } };
+    const search = tools.find((t) => t.function.name === "workshop_knowledge_search");
+    if (search && /look up/i.test(lastMessage.content)) return { toolCall: { name: search.function.name, args: JSON.stringify({ query: "refund policy", collectionIds: [/collection (\S+)/.exec(lastMessage.content)?.[1] ?? ""] }) } };
+  }
+  if (lastMessage?.role === "tool") return { text: `Done: ${lastMessage.content.slice(0, 200)}` };
   const prior = /PRIOR CONTEXT\.[\s\S]*?\n(\[C\d+\][^\n]*(?:\n\[C\d+\][^\n]*)*)/.exec(system)?.[1] ?? "";
   const relevant = prior.split("\n").find((l) => /pupp|dog|pottery/i.test(l) && /idea|business|suggest|plan/i.test(last));
   if (relevant) {
