@@ -20,6 +20,7 @@
     ],
     "resolveJsonModule": true
   },
+  "exclude": ["tests/appboundry"],
   "include": [
     "src",
     "feltkit",
